@@ -47,7 +47,7 @@
       "name": "stepn",
       "programId": "Dooar9JkhdZ7J3LHN3A7YCuoGRUggXhQaG4kijfLGU2j",
       "file": "stepn.so.gz",
-      "sha256": "bd4b1920d38a9563b271fbb76a360f8dcc592130af99ecd2e16ceef3e3314b96"
+      "sha256": "28ee7298610bfeac2b09cbc20ec4338833015af615f00b403feebebd9a9d21bf"
     },
     {
       "name": "saros",
@@ -140,8 +140,8 @@
       "name": "pumpswap",
       "programId": "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA",
       "file": "pumpswap.so.gz",
-      "sha256": "c75b6c042e6111965915ebafaba02fd4b241ff508326f6d7c83873910bba1722",
-      "redeploySlot": 471854493
+      "sha256": "f805e0e4f4af4113e4b131b845de63d4c3562c0c7dc26a7d92b1717253e2f47e",
+      "redeploySlot": 477469907
     },
     {
       "name": "pump-fee",
@@ -214,7 +214,7 @@
       "name": "riptide",
       "programId": "riptK81hDxhe5pW5jSzSM9iRA8azgEgLJ4dXkPtBS7j",
       "file": "riptide.so.gz",
-      "sha256": "32a8a8f75662cfdc8d29abe4bf6826c9c027a4b9222d544f46285762c661ab86"
+      "sha256": "a5e64b85e512d4684730d996098c0409190624fb1889f1c21cce36fab56b1630"
     },
     {
       "name": "denali",
@@ -239,28 +239,28 @@
       "name": "flint",
       "programId": "FLiNTXPwppyoJabCoxc2uiiRygAHpmMXajiDXo2Ub1z",
       "file": "flint.so.gz",
-      "sha256": "ff42445b43832690a0e1ff97290357869327b0b48b698f52e9acec949a88548d",
-      "redeploySlot": 471564195
+      "sha256": "e0fd83a8daf5c90d8c9b28e1f63288c794fe8fa05a5e97d5b02bb9a637ac2622",
+      "redeploySlot": 477557509
     },
     {
       "name": "deriverse",
       "programId": "DRVSpZ2YUYYKgZP8XtLhAGtT1zYSCKzeHfb4DgRnrgqD",
       "file": "deriverse.so.gz",
-      "sha256": "53b1164108a5504b73ee59a68326635b4c64b20747ca587f487d29ba49537fd3",
-      "redeploySlot": 472997121
+      "sha256": "10c08e4cb293b9cd702828091afec1a5b8d64625eff9424c6cdd1e01f3eb443b",
+      "redeploySlot": 475835000
     },
     {
       "name": "goonfi-v2",
       "programId": "goonuddtQRrWqqn5nFyczVKaie28f3kDkHWkHtURSLE",
       "file": "goonfi-v2.so.gz",
-      "sha256": "f0cbaf8e4e0959eea523b8005ee3ecdde42125dcf0dae1c447f322849cd1eaea",
-      "redeploySlot": 468054214
+      "sha256": "1d81635bfbcf26efd0c21eef867292321dcb4405e6d0b0ed30c6b0325e9d1039",
+      "redeploySlot": 479652230
     },
     {
       "name": "raydium-launchlab",
       "programId": "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj",
       "file": "raydium-launchlab.so.gz",
-      "sha256": "4c87da8e9fdeda6daf9d141e409577733d6248ae78f694557176fe2709a09657"
+      "sha256": "959e2332b7d98f41e272b9accbebbe33544f8e526a36de5f3c585e8f376978ea"
     },
     {
       "name": "virtuals",
@@ -400,7 +400,7 @@
       "name": "m0-ext",
       "programId": "mextzNVPUbLbvyBwqBqnC5J1SSwjDLjjR4yppf6EBzc",
       "file": "m0-ext.so.gz",
-      "sha256": "2a48d6c1cbdb71bc590c4f06be9f04fdb698013040e7472813c4f60c9f53201a"
+      "sha256": "101a345130654c86bce81a53d4bd0ef87569061ec88b6a1742b51c604cfe4616"
     },
     {
       "name": "sanctum-infinity",
@@ -460,8 +460,8 @@
       "name": "perps-jlp",
       "programId": "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu",
       "file": "perps-jlp.so.gz",
-      "sha256": "b1d35ccd58b3e8a113612be100fbfe99cd50773ed6e098088498ae0c2f938b9d",
-      "redeploySlot": 465131236
+      "sha256": "59e9b9cf77deb0a471d8260383d9e3cdbfa5da4537f1bcaaec10844699b90e64",
+      "redeploySlot": 477642367
     },
     {
       "name": "one-intro-swap",
@@ -479,7 +479,7 @@
       "name": "archer",
       "programId": "Archer8kgiavM61GyusMzaaS2ft5sALtNsD1HxkUPMhy",
       "file": "archer.so.gz",
-      "sha256": "5c5ff975a6f24bdffa5d54a82242e937e9710680219bc4e0f6dd9a0694b0a1d5"
+      "sha256": "62d6673f66a3bdc580e5923183e403d1b68fa74423cb97fd3c0850bfa734a300"
     },
     {
       "name": "boop-fun",
