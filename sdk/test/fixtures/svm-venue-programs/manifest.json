@@ -4,8 +4,8 @@
   "slot": 454084504,
   "unixTimestamp": 1791338994,
   "date": "2026-10-07",
-  "programsSlot": 462224389,
-  "programsDate": "2026-10-27",
+  "programsSlot": 480259973,
+  "programsDate": "2026-12-11",
   "programs": [
     {
       "name": "raydium-clmm",
@@ -92,18 +92,18 @@
       "name": "invariant",
       "programId": "HyaB3W9q6XdA5xwpU4XnSZV94htfmbmqJXZcEbRaJutt",
       "programData": "EPTvrXK2JVARReFjtLuKfvpHMqEGiV9dLjfRxEFPPVX6",
-      "lastDeploySlot": "343244916",
+      "lastDeploySlot": "474039366",
       "size": 1738288,
-      "sha256": "b27d59fdf2910d11f8c7a877f62cc54dbb2a836fdf7be738622b6bfc3659359e",
+      "sha256": "630ca6f54e47cc802a657684470897004e0c664b93e46e78b861b4dc54320214",
       "file": "invariant.so.gz"
     },
     {
       "name": "manifest",
       "programId": "MNFSTqtC93rEfYHB6hF82sKdZpUDFWkViLByLd1k1Ms",
       "programData": "G92J4ZFggKZ9LbsQ2zBpajRvRto7ed7uRuJJqWsX4BhJ",
-      "lastDeploySlot": "468598282",
+      "lastDeploySlot": "479472220",
       "size": 486624,
-      "sha256": "ca1299a13394a7bcc4639b2a4c45333ab57181f273fedbf5831373287315bd27",
+      "sha256": "65bc022e4e5e1a609dd37e915aa25212bdca7bc9075379b9f93fbb62bd3e10dd",
       "file": "manifest.so.gz"
     },
     {
