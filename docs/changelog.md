@@ -67,7 +67,7 @@ Each SDK release and the five releases it pins:
 
 | SDK        | Compiler | v12-evm | kitchen-evm | v12-svm | kitchen-svm |
 | ---------- | -------- | ------- | ----------- | ------- | ----------- |
-| Unreleased | 2.6.4    | 1.5.0   | 1.5.0       | 1.4.1   | 1.1.0       |
+| 1.2.1      | 2.6.4    | 1.5.0   | 1.5.0       | 1.4.1   | 1.1.0       |
 | 1.2.0      | 2.6.4    | 1.5.0   | 1.5.0       | 1.4.1   | 1.1.0       |
 | 1.1.0      | 2.6.3    | 1.4.0   | 1.4.0       | 1.4.1   | 1.1.0       |
 | None       | 2.6.2    | 1.3.0   | 1.3.0       | 1.4.0   | 1.1.0       |
@@ -114,7 +114,7 @@ Up to 0.99.6, a program compiled through the SDK could not carry type annotation
 The examples for those releases that use annotations compile with the compiler the release ships,
 which the SDK exports as `@eco-incorp/sauce/compiler`.
 
-## Unreleased
+## SDK 1.2.1 — 2026-12-11
 
 Compiler 2.6.4, v12-evm 1.5.0, kitchen-evm 1.5.0, v12-svm 1.4.1 and kitchen-svm 1.1.0. Same compiler
 and engines as 1.2.0.
@@ -175,7 +175,7 @@ and engines as 1.2.0.
   in a cook with one swap, `crema` and `cremaStopped` cost 1,434 to 1,535 fewer and `cremaAtLimit`
   1,552 to 1,574 more. A program that mixes Crema with another concentrated-liquidity venue at a
   price is 632 bytes larger, and one that calls only Crema, or Crema with Phoenix, 29 bytes. A
-  program close to the cook's 1,400,000 compute units can land on 1.2.0 and fail on 1.3.0, so re-run
+  program close to the cook's 1,400,000 compute units can land on 1.2.0 and fail on 1.2.1, so re-run
   `sauce simulate` before sending it. `sauce simulate` and `sauce run` measure each cook's own
   units.
 
