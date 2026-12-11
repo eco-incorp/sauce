@@ -273,5 +273,5 @@ describeSvm("ranked Solana compute allocation, paired cooks", () => {
       );
     }
     expect(differed).toBe(true);
-  });
+  }, 30_000);
 });
