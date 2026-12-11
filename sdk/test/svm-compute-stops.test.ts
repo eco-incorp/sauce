@@ -25,15 +25,18 @@ import {
   svmPoolWalk,
   svmProgramStops,
   svmSkipStop,
+  svmStopLimit,
   svmSwapCost,
   svmTickArray,
   svmSwapRouterUnits,
   type SvmStopPool,
+  type SvmComputeStop,
 } from "../src/svm/compute-stops.js";
 import type { OwnedAccountLoader } from "../src/svm/venues/types.js";
 import { ORCA_WHIRLPOOL_PROGRAM_ID } from "../src/svm/venues/index.js";
 import { raydiumSqrtPriceAtTick } from "../src/svm/venues/raydium-clmm/tick-math.js";
 import { allIn, BYTES, le, LAYOUT, pool, SNAPSHOT, type Pool } from "./svm/venue-fixture.js";
+import { allocatorCase } from "./svm/allocator-fixture.js";
 
 const fromFixture = (p: Pool, priceLimit: bigint): SvmStopPool => ({
   name: p.name,
@@ -431,7 +434,7 @@ describe("compute allocation", () => {
       all.map((s) => ({ ...s.pool, name: s.name, runs: s.runs })),
       budget,
     );
-  const crossings = (stops: ReturnType<typeof svmComputeStops>, all: ReturnType<typeof sites>) =>
+  const crossings = (stops: readonly SvmComputeStop[], all: ReturnType<typeof sites>) =>
     [...stops]
       .sort((a, b) => a.rank - b.rank)
       .map((stop) =>
@@ -444,18 +447,36 @@ describe("compute allocation", () => {
               ),
       );
   const respectsRank = (
-    actual: ReturnType<typeof svmComputeStops>,
-    baseline: ReturnType<typeof svmComputeStops>,
+    actual: readonly SvmComputeStop[],
+    baseline: readonly SvmComputeStop[],
     all: ReturnType<typeof sites>,
   ) => {
+    expect(actual).toHaveLength(baseline.length);
     const a = crossings(actual, all);
     const b = crossings(baseline, all);
     const first = a.findIndex((v, i) => v !== b[i]);
     if (first !== -1) expect(a[first]).toBeGreaterThan(b[first]!);
   };
+  const checkProgramRank = (
+    plan: NonNullable<Awaited<ReturnType<typeof programStops>>>,
+    pools: readonly SvmStopPool[],
+    unheld = 0,
+  ) => {
+    const all = pools.map((pool, index) => ({
+      pool,
+      name: plan.stops[index]!.name,
+      runs: pool.runs ?? 1,
+    }));
+    const fixed = pools.reduce(
+      (sum, pool) => sum + (pool.runs ?? 1) * svmSwapRouterUnits(pool),
+      SVM_COOK_FIXED + unheld,
+    );
+    respectsRank(plan.stops, comparison(all, Math.max(0, SVM_COOK_UNITS - fixed)), all);
+  };
 
   it("admits two Crema swaps and pins the third", async () => {
     const p = (await programStops(repeats(cremaSwap, 3)))!;
+    checkProgramRank(p, [cremaPool, cremaPool, cremaPool]);
     expect(p.stops.slice(0, 2).every((s) => s.share > 0)).toBe(true);
     expect(p.stops[2]).toMatchObject({ stop: svmSkipStop(false), skipped: true });
     expect(p.pinned).toEqual([p.stops[2]!.name]);
@@ -508,6 +529,7 @@ describe("compute allocation", () => {
       cost.tick * (p.stops[0]!.ticksToLimit + SVM_HEADROOM_TICKS);
     expect(p.unbounded).toBeUndefined();
     expect(p.stops).toHaveLength(1);
+    checkProgramRank(p, [{ ...cremaPool, runs: 3 }]);
     if (needed > SVM_COOK_UNITS) {
       expect(p.stops[0]).toMatchObject({ stop: svmSkipStop(false), skipped: true });
       expect(p.fixed.units).toBe(SVM_COOK_FIXED + 3 * SVM_SWAP_PINNED);
@@ -525,7 +547,51 @@ describe("compute allocation", () => {
     const budget = SVM_COOK_UNITS - units;
     const stops = comparison(all, budget);
     expect(stops.every((s) => !s.skipped)).toBe(true);
-    expect(svmAllocateStops(all)).toEqual({ stops, units, budget, pinned: [] });
+    const allocated = svmAllocateStops(all);
+    respectsRank(allocated.stops, stops, all);
+    expect(allocated).toEqual({ stops, units, budget, pinned: [] });
+  });
+
+  it("preserves a lower-ranked baseline hold at two crossings when the higher site walks whole", () => {
+    const fixture = allocatorCase(["L", "H"]);
+    const higher = fixture.pools[0]!;
+    const lower = fixture.pools[1]!;
+    const crossed = svmPoolWalk({ ...higher, priceLimit: undefined }).crossed;
+    const cost = svmSwapCost(lower.program);
+    const higherCost = svmSwapCost(higher.program);
+    const withHeadroom = (n: number) => cost.base + cost.tick * (n + SVM_HEADROOM_TICKS);
+    const fixed = SVM_COOK_FIXED + fixture.pools.reduce((sum, p) => sum + svmSwapRouterUnits(p), 0);
+    const tuned = crossed
+      .map((tick, i) => {
+        const priceLimit = svmStopLimit(tick + 2, higher.fee, false)!;
+        const whole = higherCost.base + higherCost.tick * (i + 1 + SVM_HEADROOM_TICKS);
+        const runs = Math.floor(
+          (SVM_COOK_UNITS - fixed - whole - withHeadroom(2)) / SVM_SWAP_SKIPPED,
+        );
+        const budget = SVM_COOK_UNITS - fixed - runs * SVM_SWAP_SKIPPED;
+        return { priceLimit, whole, runs, budget };
+      })
+      .find(({ whole, runs, budget }) => runs > 0 && budget - whole < withHeadroom(3));
+    expect(tuned).toBeDefined();
+    const { priceLimit, whole, budget, runs } = tuned!;
+    const all = sites([{ ...higher, priceLimit }, lower]);
+    const baseline = comparison(all, budget);
+    const [top, held] = baseline;
+    expect([top!.rank, held!.rank]).toEqual([0, 1]);
+    expect(top!.stop).toBe(0n);
+    expect(top!.share).toBe(whole);
+    expect(held!.share).toBe(withHeadroom(2));
+    expect(held!.stopTick).toBeDefined();
+    expect(budget - whole).toBeLessThan(withHeadroom(3));
+    expect(crossings(baseline, all)).toEqual([top!.ticksToLimit, 2]);
+
+    const allocated = svmAllocateStops([...all, { name: "missing", runs }]);
+    respectsRank(allocated.stops, baseline, all);
+    expect(allocated.stops[0]!.stop).toBe(0n);
+    expect(crossings(allocated.stops, all)[1]).toBeGreaterThanOrEqual(2);
+    expect(allocated.stops.reduce((sum, stop) => sum + stop.share, 0)).toBeLessThanOrEqual(
+      allocated.budget,
+    );
   });
 
   it("pins an idle pool, charging its skip instead of its swap", () => {
@@ -630,6 +696,7 @@ describe("compute allocation", () => {
 
   it("reserves unheld work before making a share for Orca", async () => {
     const p = (await programStops(repeats(orcaSwap, 1) + repeats(phoenixSwap, 1)))!;
+    checkProgramRank(p, [orcaPool], SVM_SWAP_UNHELD);
     expect(p.fixed.units).toBe(SVM_COOK_FIXED + SVM_SWAP_FIXED + SVM_SWAP_UNHELD);
     expect(p.budget).toBe(SVM_COOK_UNITS - p.fixed.units);
     const [stop] = p.stops;

@@ -900,4 +900,59 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
       shim.staleRead(idle.pool, undefined);
     }
   }, 120_000);
+
+  // Measured in both direct LiteSVM arms of allocator.e2e.test.ts.
+  it.each([
+    { name: "V1", legs: ["H", "L", "Z"], offered: 10_000_000_000n, ranked: 84_903_206_048n },
+    { name: "V2", legs: ["L", "H", "Z"], offered: 10_000_000_000n, ranked: 84_910_562_593n },
+    { name: "V3", legs: ["H", "L", "Z"], offered: 2_465_054_932n, ranked: 20_932_486_145n },
+    { name: "V4", legs: ["H", "L", "Z"], offered: 1_000_000_000_000n, ranked: 507_118_341_590n },
+    {
+      name: "V5",
+      legs: ["H", "H", "L"],
+      ticks: 0,
+      offered: 10_000_000_000n,
+      ranked: 50_271_083_292n,
+    },
+    {
+      name: "V6",
+      legs: ["H", "H", "L"],
+      ticks: 0,
+      offered: 2_465_054_932n,
+      ranked: 20_932_486_145n,
+    },
+  ] as const)(
+    "lands $name at its measured floor through simulate and run",
+    async ({ name, legs, offered, ranked, ...rest }) => {
+      const fixture = allocatorCase(legs, "ticks" in rest ? rest.ticks : undefined);
+      const reserved = 20_933_084_824n;
+      const minTokens = (ranked + reserved + 1n) / 2n;
+      const allocation = ranked >= minTokens ? "ranked" : "reserved";
+      const file = program(`allocator-floor-${name.toLowerCase()}`, allocatorSource(fixture));
+      const args = ["--args", ...allocatorArgs(fixture, minTokens)];
+      const note = "used the per-swap reservation instead";
+      restoreVenues(harness.svm);
+      setTokenAccount(harness, potWsol, WSOL, pot, 0n);
+      setTokenAccount(harness, potUsdc, USDC, pot, offered + 7n);
+      const simulated = await simulate(file, ...args);
+      const simulatedCook = json(simulated);
+      expect(simulatedCook).toMatchObject({ computeAllocation: allocation });
+      const bought = BigInt(simulatedCook.returned as string);
+      // simulate/run can loosen a held walk after measuring it (V4); its actual fill must still
+      // clear the fixed floor from the direct comparison, and the sent cook must match the simulation.
+      expect(bought).toBeGreaterThanOrEqual(minTokens);
+      if (allocation === "reserved") expect(bought).toBe(reserved);
+      const sent = await run(file, ...args);
+      expect(json(sent)).toMatchObject({
+        computeAllocation: allocation,
+        cook: { status: "success" },
+      });
+      expect(tokenAmount(harness, potWsol)).toBe(bought);
+      for (const result of [simulated, sent]) {
+        if (allocation === "reserved") expect(result.stderr).toContain(note);
+        else expect(result.stderr).not.toContain(note);
+      }
+    },
+    30_000,
+  );
 });
