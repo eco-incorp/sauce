@@ -134,7 +134,7 @@ No language change.
   Where even the least the swaps cost leaves no units to share, the command says so and holds no
   swap. A Phoenix order that matches many resting orders can cost more than its estimate.
   When the ranked plan reverts for a reason other than compute, the command can use the per-swap
-  reservation instead if it passes simulation. Both plans are rehearsed on one snapshot of the
+  reservation instead if it passes simulation. Both plans are simulated on one snapshot of the
   cook's accounts with the same setup facts, read once. `sauce tx` says when it could not check.
   The comparison does not install the local simulator.
 

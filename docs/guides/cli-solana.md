@@ -277,7 +277,7 @@ Each command reports pools it held or skipped. JSON (`sauce tx` by default, `--j
 `simulate` or `run`) gives every pool's estimate in `computeStops`, with `deepTick` for a walk into
 the furthest tick array. `computeAllocation` is `ranked`, `reserved` when the ranked plan reverts
 for a reason other than compute and the per-swap reservation passes simulation, or `unchecked`
-with `computeAllocationReason` explaining why the check did not run. Both plans are rehearsed on
+with `computeAllocationReason` explaining why the check did not run. Both plans are simulated on
 one snapshot of the cook's accounts with the same setup facts, read once. The comparison does not
 install the local simulator.
 

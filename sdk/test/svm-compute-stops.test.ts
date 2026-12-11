@@ -281,7 +281,9 @@ describe("the cook's builder's model of a swap at a price", () => {
       const ranked = (await stopsOf("got += SWAP;", limit))!;
       const reserved = (await stopsOf("got += SWAP;", limit, false))!;
       expect(reserved).toEqual(ranked);
-      expect(reserved.stops).toMatchObject([{ idle: true, skipped: true, stop: svmSkipStop(false) }]);
+      expect(reserved.stops).toMatchObject([
+        { idle: true, skipped: true, stop: svmSkipStop(false) },
+      ]);
     });
 
     it("charges a counted loop's swap for each run, its walk once", async () => {
