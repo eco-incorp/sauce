@@ -28,7 +28,7 @@ import type { Address, KeyPairSigner } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token";
 import { Rent } from "litesvm";
 
-import { SVM_COOK_UNITS } from "../src/svm/compute-stops.js";
+import { SVM_COOK_UNITS, svmSkipStop, svmTickAtSqrtPrice } from "../src/svm/compute-stops.js";
 import { v12SvmEngineProgramId, v12SvmKitchenProgramId } from "../src/deployments/index.js";
 import {
   buildSetExecutionFeeInstruction,
@@ -56,6 +56,7 @@ import {
   key,
   loadVenues,
   manifest,
+  ownLimit,
   pool,
   restoreVenues,
   TOKEN,
@@ -849,5 +850,54 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
         "the cook reverts in simulation with either plan, for example a Pot not funded yet",
     });
     expect(unfunded.stderr).not.toContain("failed the program's own check in simulation too");
-  }, 30_000);
+
+    const idle = pool("orca-whirlpool-sol-usdc");
+    const now = allIn(idle, false);
+    const room = fixture.limits.L - now;
+    const limit = now + room / 4n;
+    expect(room).toBeGreaterThan(0n);
+    const moved = ownLimit(idle, now + room / 2n, false);
+    const bytes = Uint8Array.from(BYTES.get(idle.pool)!);
+    const view = new DataView(bytes.buffer);
+    view.setBigUint64(65, BigInt.asUintN(64, moved), true);
+    view.setBigUint64(73, moved >> 64n, true);
+    view.setInt32(81, svmTickAtSqrtPrice(moved), true);
+    const addIdle = program(
+      "allocator-v3-idle",
+      allocatorSource({ ...fixture, missingRuns: fixture.missingRuns - 1 }).replace(
+        "let bought = 0;",
+        `let bought = 0;
+        const idle = Orca.Whirlpool.swap(poolL, USDC, WSOL, 1000000, ${limit}, 0);
+        require(idle == 0, "the idle site traded");`,
+      ),
+    );
+    setTokenAccount(harness, potUsdc, USDC, pot, 2_465_054_939n);
+    // Quote from the old price, but let each simulator's account snapshot see the market
+    // after the price returns. Keep this distinction when the reserved plan is built.
+    const fetchMarket = globalThis.fetch;
+    shim.staleRead(idle.pool, bytes);
+    globalThis.fetch = async (input, init) => {
+      const response = await fetchMarket(input, init);
+      const req = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      if (req?.method !== "getMultipleAccounts" || !req.params[0].includes(pot)) return response;
+      const index = req.params[0].indexOf(idle.pool);
+      if (index < 0) return response;
+      const answer = await response.json();
+      answer.result.value[index].data[0] = Buffer.from(BYTES.get(idle.pool)!).toString("base64");
+      return Response.json(answer);
+    };
+    try {
+      // Both original fills held on four sites: ranked 20,932,486,145, reserved 20,933,084,824.
+      const replay = json(await simulate(addIdle, ...args));
+      expect(replay).toMatchObject({ computeAllocation: "reserved", returned: "20933084824" });
+      const sites = replay.computeStops as { idle?: boolean; stop: string }[];
+      expect(sites.filter((site) => site.idle === true)).toEqual([
+        expect.objectContaining({ stop: svmSkipStop(false).toString() }),
+      ]);
+      expect(Number(replay.computeUnits)).toBeLessThanOrEqual(SVM_COOK_UNITS);
+    } finally {
+      globalThis.fetch = fetchMarket;
+      shim.staleRead(idle.pool, undefined);
+    }
+  }, 120_000);
 });
