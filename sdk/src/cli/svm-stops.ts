@@ -81,12 +81,32 @@ export function svmStopLines(stops: SvmStops): string[] {
   });
 }
 
+export type ComputeAllocation =
+  | { readonly kind: "ranked" | "reserved" }
+  | { readonly kind: "unchecked"; readonly reason: string };
+
+export function allocationLine(allocation: ComputeAllocation): string | undefined {
+  if (allocation.kind === "ranked") return undefined;
+  if (allocation.kind === "unchecked") {
+    return `compute stops: the check against the per-swap reservation did not run: ${allocation.reason}`;
+  }
+  return "compute stops: the ranked allocation failed the program's own check in simulation; used the per-swap reservation instead";
+}
+
 /** The stops as `--json` and the MCP server give them. */
-export function svmStopsJson(stops: SvmStops): Record<string, unknown> {
+export function svmStopsJson(
+  stops: SvmStops,
+  allocation: ComputeAllocation,
+): Record<string, unknown> {
+  const allocationJson = {
+    computeAllocation: allocation.kind,
+    ...(allocation.kind === "unchecked" ? { computeAllocationReason: allocation.reason } : {}),
+  };
   if (stops.unbounded !== undefined) {
-    return { computeStops: [], noComputeStops: unboundedLine(stops.unbounded) };
+    return { ...allocationJson, computeStops: [], noComputeStops: unboundedLine(stops.unbounded) };
   }
   return {
+    ...allocationJson,
     computeStops: stops.stops.map((stop) => ({
       pool: stop.pool,
       label: stop.label,

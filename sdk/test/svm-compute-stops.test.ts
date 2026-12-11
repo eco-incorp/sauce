@@ -199,23 +199,26 @@ describe("the cook's builder's model of a swap at a price", () => {
         "0",
       ]);
       expect(
-        svmStopsJson({
-          stops: [
-            {
-              ...held!,
-              pool: raydium.pool,
-              label: "pool",
-              venue: "Raydium CLMM",
-              pay: "USDC",
-              buy: "WSOL",
-            },
-          ],
-          pinned: [],
-          binding: [held!.name],
-          budget: ONE,
-          fixed: { units: 0, measured: false },
-          headroom: 0,
-        }).computeStops,
+        svmStopsJson(
+          {
+            stops: [
+              {
+                ...held!,
+                pool: raydium.pool,
+                label: "pool",
+                venue: "Raydium CLMM",
+                pay: "USDC",
+                buy: "WSOL",
+              },
+            ],
+            pinned: [],
+            binding: [held!.name],
+            budget: ONE,
+            fixed: { units: 0, measured: false },
+            headroom: 0,
+          },
+          { kind: "ranked" },
+        ).computeStops,
       ).toMatchObject([{ held: true, stopTick: -21264, deepTick: -21241 }]);
     });
 
@@ -242,7 +245,7 @@ describe("the cook's builder's model of a swap at a price", () => {
         ? null
         : { data: BYTES.get(at)!, owner: account.owner as Address };
     };
-    const stopsOf = async (body: string, limit = priceLimit) => {
+    const stopsOf = async (body: string, limit = priceLimit, ranked = true) => {
       const program = compileSauceProgram(
         "solana",
         "function main(amountIn: Uint256, priceLimit: Uint256, n: Uint256): Uint256 {\n" +
@@ -265,9 +268,21 @@ describe("the cook's builder's model of a swap at a price", () => {
         accounts,
         { priceLimit: limit },
         load,
+        undefined,
+        undefined,
+        undefined,
+        ranked,
       );
     };
     const cost = SVM_SWAP_COSTS[ORCA_WHIRLPOOL_PROGRAM_ID]!;
+
+    it("holds an idle Orca site to the same skip stop in the reserved plan", async () => {
+      const limit = allIn(orca, false) / 2n;
+      const ranked = (await stopsOf("got += SWAP;", limit))!;
+      const reserved = (await stopsOf("got += SWAP;", limit, false))!;
+      expect(reserved).toEqual(ranked);
+      expect(reserved.stops).toMatchObject([{ idle: true, skipped: true, stop: svmSkipStop(false) }]);
+    });
 
     it("charges a counted loop's swap for each run, its walk once", async () => {
       const looped = (await stopsOf("for (let i = 0; i < 2; i++) { got += SWAP; }"))!;
@@ -299,7 +314,11 @@ describe("the cook's builder's model of a swap at a price", () => {
       const [line] = svmStopLines(uncounted);
       expect(line).toMatch(/^No pool is held to a stop: the swap in Orca\.Whirlpool\.pool\(USDC/);
       expect(line).toContain("whose count the program does not write out");
-      expect(svmStopsJson(uncounted)).toEqual({ computeStops: [], noComputeStops: line });
+      expect(svmStopsJson(uncounted, { kind: "ranked" })).toEqual({
+        computeAllocation: "ranked",
+        computeStops: [],
+        noComputeStops: line,
+      });
       // A negative start is 2^256 less it to the compiler, so `-1` down to `-4` is three runs there,
       // which only the `break` cuts short: no count is read from it, and no stop worked out.
       const negative = (await stopsOf(

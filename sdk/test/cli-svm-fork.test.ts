@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 
 import { address, type Address } from "@solana/kit";
 
-import { forkSnapshot, openFork } from "../src/cli/svm-fork.js";
+import { forkSnapshot, openFork, SimulatorUnavailableError } from "../src/cli/svm-fork.js";
 import { v12SvmEngineProgramId, v12SvmKitchenProgramId } from "../src/deployments/index.js";
 import { svmEnginePath, svmKitchenPath, type EngineCluster } from "../src/svm/engine-artifacts.js";
 
@@ -37,6 +37,12 @@ const programs = (build: EngineCluster) => ({
 const A = address("5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9");
 const B = address("4uQeVj5tqViQh7yWWGStvkEG1Zmhx74ER8qyvN8hQbVw");
 
+const { jest } = import.meta as ImportMeta & {
+  jest: {
+    unstable_mockModule(path: string, factory: () => unknown): void;
+  };
+};
+
 describe("a local copy of the cluster", () => {
   it("reads every account, the slot and the time once for every copy of one snapshot", async () => {
     const { rpc, asked } = cluster(400n);
@@ -57,5 +63,19 @@ describe("a local copy of the cluster", () => {
     await openFork(rpc, ask, [A], programs("mainnet"));
     await openFork(rpc, ask, [A], programs("devnet"));
     expect(asked).toEqual({ getMultipleAccounts: 2, getSlot: 2, getBlockTime: 2 });
+  });
+
+  it("reports an unavailable native simulator without issuing reads", async () => {
+    const { rpc, asked } = cluster(400n);
+    jest.unstable_mockModule("litesvm", () => {
+      throw new Error("native simulator cannot load");
+    });
+    await expect(
+      openFork(rpc, ask, [A], programs("mainnet"), forkSnapshot(), { install: false }),
+    ).rejects.toMatchObject({
+      constructor: SimulatorUnavailableError,
+      message: expect.stringContaining("native simulator cannot load"),
+    });
+    expect(asked).toEqual({});
   });
 });

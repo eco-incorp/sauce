@@ -28,7 +28,6 @@ import type { Address, KeyPairSigner } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token";
 import { Rent } from "litesvm";
 
-import { nodeIo, runCli } from "../src/cli/run.js";
 import { SVM_COOK_UNITS } from "../src/svm/compute-stops.js";
 import { v12SvmEngineProgramId, v12SvmKitchenProgramId } from "../src/deployments/index.js";
 import {
@@ -36,6 +35,7 @@ import {
   deriveProgramDataPda,
   derivePotPda,
 } from "../src/svm/index.js";
+import { allocatorArgs, allocatorCase, allocatorSource } from "./svm/allocator-fixture.js";
 import { venueProgram } from "./std/router/exact-in-harness.js";
 import { loadFixtures } from "./svm/fixtures.js";
 import {
@@ -49,7 +49,6 @@ import {
   tokenAmount,
 } from "./svm/engine-harness.js";
 import type { EngineHarness } from "./svm/engine-harness.js";
-import { solanaShim } from "./svm/rpc-shim.js";
 import type { SolanaShim } from "./svm/rpc-shim.js";
 import {
   allIn,
@@ -64,6 +63,57 @@ import {
   USDT,
   WSOL,
 } from "./svm/venue-fixture.js";
+
+const { jest } = import.meta as ImportMeta & {
+  jest: { unstable_mockModule(path: string, factory: () => unknown): void };
+};
+const realOptional = await import("../src/cli/optional.js");
+let simulatorMissing = false;
+jest.unstable_mockModule("../src/cli/optional.js", () => ({
+  ...realOptional,
+  sourceOf: (extra: Parameters<typeof realOptional.sourceOf>[0]) =>
+    simulatorMissing && extra === realOptional.LITESVM_EXTRA
+      ? "missing"
+      : realOptional.sourceOf(extra),
+}));
+const realRelease = await import("../src/cli/solana-release.js");
+let resolvePrograms = 0;
+let unknownEngine: Address | undefined;
+jest.unstable_mockModule("../src/cli/solana-release.js", () => ({
+  ...realRelease,
+  releasedProgramCode: (
+    read: Parameters<typeof realRelease.releasedProgramCode>[0],
+    id: string,
+    ...args: [Parameters<typeof realRelease.releasedProgramCode>[2], string]
+  ) => {
+    resolvePrograms++;
+    return realRelease.releasedProgramCode(read, unknownEngine ?? id, ...args);
+  },
+}));
+// Load each real module after mocking its own dependency, before replacing its exports for the
+// command under test. Static imports would run before Jest can register those replacements.
+const realFork = await import("../src/cli/svm-fork.js");
+let copyReads:
+  | Array<{
+      readonly snapshot: Parameters<typeof realFork.openFork>[4];
+      readonly programs: Parameters<typeof realFork.openFork>[3];
+      readonly balance: bigint | null;
+    }>
+  | undefined;
+jest.unstable_mockModule("../src/cli/svm-fork.js", () => ({
+  ...realFork,
+  openFork: async (...args: Parameters<typeof realFork.openFork>) => {
+    const fork = await realFork.openFork(...args);
+    copyReads?.push({
+      programs: args[3],
+      snapshot: args[4],
+      balance: fork.account(args[2][1]!)?.lamports ?? null,
+    });
+    return fork;
+  },
+}));
+const { nodeIo, runCli } = await import("../src/cli/run.js");
+const { solanaShim } = await import("./svm/rpc-shim.js");
 
 const SOLANA_URL = "http://127.0.0.1:65532/";
 const KITCHEN = address(v12SvmKitchenProgramId());
@@ -638,4 +688,166 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
       reason: 'the program threw "not an Orca whirlpool"',
     });
   }, 120_000);
+
+  it("compares differing compute plans and keeps the one that satisfies the program's floor", async () => {
+    const fixture = allocatorCase(["H", "L", "Z"]);
+    const file = program("allocator-v3", allocatorSource(fixture));
+    const floor = 20_932_785_485n;
+    const args = ["--args", ...allocatorArgs(fixture, floor)];
+    const tx = (ownerAddress: Address = owner.signer.address) =>
+      sauce(
+        "tx",
+        file,
+        "--chain",
+        "solana",
+        "--rpc-url",
+        SOLANA_URL,
+        "--owner",
+        ownerAddress,
+        ...args,
+      );
+    const absent = await tx(randomAddress());
+    const ranked = json(absent);
+    expect(ranked).toMatchObject({
+      computeAllocation: "unchecked",
+      computeAllocationReason:
+        "the Pot is not created yet, so the cook cannot be simulated as it will run",
+    });
+    if (!harness.svm.getAccount(pot).exists) {
+      const init = program("allocator-init", "function main(): Uint256 { return 0; }");
+      expect(json(await run(init))).toMatchObject({ cook: { status: "success" } });
+    }
+    restoreVenues(harness.svm);
+    setTokenAccount(harness, potWsol, WSOL, pot, 0n);
+    setTokenAccount(harness, potUsdc, USDC, pot, 2_465_054_939n);
+    copyReads = [];
+    resolvePrograms = 0;
+    const fetch = globalThis.fetch;
+    let potReads = 0;
+    // The same owner and plan, but an RPC that has not yet seen the recipient ATA.
+    globalThis.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      const req = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      const missingAt = req?.method === "getMultipleAccounts" ? req.params[0].indexOf(potWsol) : -1;
+      if (missingAt < 0) return response;
+      const answer = await response.json();
+      answer.result.value[missingAt] = null;
+      return Response.json(answer);
+    };
+    try {
+      const notReady = await tx();
+      expect(json(notReady)).toMatchObject({
+        computeAllocation: "unchecked",
+        computeAllocationReason: "token accounts the cook needs are created first",
+      });
+      expect(copyReads).toEqual([]); // Nothing ran in the simulator.
+    } finally {
+      globalThis.fetch = fetch;
+    }
+    globalThis.fetch = (input, init) => {
+      const req = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      if (req?.method === "getAccountInfo" && req.params?.[0] === pot) potReads++;
+      return fetch(input, init);
+    };
+    let simulated: Run;
+    try {
+      simulated = await simulate(file, ...args);
+      const copies = copyReads.filter((copy) => copy.snapshot !== undefined);
+      expect(copies).toHaveLength(2);
+      expect(copies[0]!.snapshot).toBe(copies[1]!.snapshot);
+      expect(copies[0]!.programs).toBe(copies[1]!.programs);
+      expect(copies[0]!.balance).toBe(copies[1]!.balance);
+      // Preparation also looks up the Pot to select its engine. The fallback rehearsals do not
+      // repeat the existence read once the first simulation has used it.
+      expect(potReads).toBe(2);
+      expect(resolvePrograms).toBe(2); // One engine and one Kitchen for all three copies.
+    } finally {
+      copyReads = undefined;
+      globalThis.fetch = fetch;
+    }
+    const tooHigh = await simulate(file, "--args", ...allocatorArgs(fixture, 20_933_084_825n));
+    expect(tooHigh.code).toBe(1);
+    expect(JSON.parse(tooHigh.stdout)).toMatchObject({ computeAllocation: "ranked", ok: false });
+    expect(tooHigh.stderr + tooHigh.stdout).toContain("bought below minTokens");
+    expect(tooHigh.stderr + tooHigh.stdout).toContain(
+      "failed the program's own check in simulation too",
+    );
+
+    simulatorMissing = true;
+    let installed = 0;
+    realOptional.useRuntime({
+      installer: {
+        install: async () => {
+          installed++;
+          throw new Error("unexpected npm install");
+        },
+      },
+    });
+    try {
+      const missing = await tx();
+      expect(json(missing)).toMatchObject({
+        computeAllocation: "unchecked",
+        computeAllocationReason:
+          "the local simulator is not available: LiteSVM is not installed for this sauce (sauce runtime install)",
+      });
+      expect(missing.stderr).toContain("the check against the per-swap reservation did not run");
+      expect(installed).toBe(0);
+      unknownEngine = randomAddress();
+      const unrecognized = await tx();
+      expect(unrecognized.code).toBe(1);
+      expect(unrecognized.stderr).toContain(unknownEngine);
+      expect(unrecognized.stderr).not.toContain(
+        "the check against the per-swap reservation did not run",
+      );
+    } finally {
+      simulatorMissing = false;
+      unknownEngine = undefined;
+      realOptional.useRuntime({ installer: undefined });
+    }
+    expect(json(simulated)).toMatchObject({
+      computeAllocation: "reserved",
+      returned: "20933084824",
+    });
+    expect(simulated.stderr).toContain("used the per-swap reservation instead");
+    // These two plans bind the same names. Their argument values, not the binding list, tell
+    // `sameStops` that they differ. A returned cursor must carry the plan that passed.
+    const made = await tx();
+    const planned = json(made);
+    const { computeAllocation, computeAllocationReason } = planned;
+    expect({ computeAllocation, computeAllocationReason }).toEqual({
+      computeAllocation: "reserved",
+      computeAllocationReason: undefined,
+    });
+    const stops = (out: Record<string, unknown>) =>
+      out.computeStops as { pool: string; stop: string; skipped: boolean }[];
+    expect(
+      stops(planned)
+        .filter((site) => site.stop !== "0")
+        .map((site) => site.pool),
+    ).toEqual(
+      stops(ranked)
+        .filter((site) => site.stop !== "0")
+        .map((site) => site.pool),
+    );
+    expect(stops(ranked).find((site) => site.pool === fixture.keys.H)?.skipped).toBe(false);
+    expect(stops(planned).find((site) => site.pool === fixture.keys.H)?.skipped).toBe(true);
+    expect(made.stderr).toContain("used the per-swap reservation instead");
+    const sent = await run(file, ...args);
+    expect(json(sent)).toMatchObject({
+      computeAllocation: "reserved",
+      cook: { status: "success" },
+    });
+    expect(sent.stderr).toContain("used the per-swap reservation instead");
+    expect(tokenAmount(harness, potWsol)).toBe(20_933_084_824n);
+
+    restoreVenues(harness.svm);
+    setTokenAccount(harness, potUsdc, USDC, pot, 7n);
+    const unfunded = await tx();
+    expect(json(unfunded)).toMatchObject({
+      computeAllocation: "unchecked",
+      computeAllocationReason:
+        "the cook reverts in simulation with either plan, for example a Pot not funded yet",
+    });
+    expect(unfunded.stderr).not.toContain("failed the program's own check in simulation too");
+  }, 30_000);
 });
