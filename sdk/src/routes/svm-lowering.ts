@@ -45,6 +45,12 @@ import type { SvmTokenRow } from "./token-registry.js";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "../svm/token-program.js";
 import { STD_SOURCES } from "../embedded/sources.generated.js";
 
+/** Every namespace swap that takes no stop, including repeated calls that share one slot. */
+export interface SvmUnheldRun {
+  readonly derive: string;
+  readonly runs: number | null;
+}
+
 export interface SvmLoweringResult {
   readonly source: string;
   readonly rewrote: boolean;
@@ -63,6 +69,7 @@ export interface SvmLoweringResult {
   readonly stoppable?: readonly string[];
   /** How many times each of those inside a loop runs, by its derivation (`SvmLowering.runsOf`). */
   readonly stoppableRuns?: Readonly<Record<string, number | null>>;
+  readonly unheldRuns?: readonly SvmUnheldRun[];
   /**
    * Whether the program names the Pot (`pot`, where nothing else binds it): then every account it
    * acts with derives from the Pot (`pot`, `pot:<token>`), not `authority`.
@@ -687,6 +694,7 @@ export class SvmLowering {
   readonly stoppable: string[] = [];
   /** How many times each of those inside a loop runs, by its derivation (`runsOf`). */
   readonly stoppableRuns = new Map<string, number | null>();
+  readonly unheld: SvmUnheldRun[] = [];
   private readonly sites: { readonly node: AstNode; readonly lower: () => void }[] = [];
   /** Each module's imports, `name as local`, in the order they were first used. */
   private readonly imports = new Map<string, Map<string, string>>();
@@ -1310,6 +1318,7 @@ export class SvmLowering {
       ...(this.stoppableRuns.size === 0
         ? {}
         : { stoppableRuns: Object.fromEntries(this.stoppableRuns) }),
+      ...(this.unheld.length === 0 ? {} : { unheldRuns: this.unheld }),
       ...(this.authorityDerivation === "pot" ? { namesPot: true } : {}),
     };
   }

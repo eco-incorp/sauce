@@ -394,8 +394,8 @@ describeSvm(
         ...(command === "simulate" ? ["--assume-balance", "USDC:10000000"] : []),
         ...["--args", String(10_000_000n * 10n ** 6n), String(wide), "0", "0", randomAddress()],
       ];
-      // The deepest pool walks its whole way, the next is held short of its limit, and the
-      // shallowest is skipped: the simulation succeeds, and says so.
+      // The cheapest skip refunds the unaffordable third pool's reservation, so both other
+      // pools have enough units to walk their whole way.
       const run = await sauce(...argv("simulate"), "--json");
       const out = ok(run) as {
         returned: { bought: string };
@@ -406,14 +406,11 @@ describeSvm(
       const byRank = [...out.computeStops].sort((a, b) => a.rank - b.rank);
       expect(byRank.map((stop) => [stop.held, stop.skipped])).toEqual([
         [false, false],
-        [true, false],
+        [false, false],
         [false, true],
       ]);
       const text = await sauce(...argv("simulate"));
       expect(text.code).toBe(0);
-      expect(text.stdout).toMatch(
-        /Byreal\.CLMM\.pool\(USDC, SPCX_US, 1000\) stops at [\d.]+ USDC per SPCX_US, short of its limit/,
-      );
       expect(text.stdout).toContain("Pancakeswap.CLMM.pool(USDC, SPCX_US, 800) is skipped");
       // sauce tx works them out from the cost table alone, and says so.
       const tx = await sauce(...argv("tx"));

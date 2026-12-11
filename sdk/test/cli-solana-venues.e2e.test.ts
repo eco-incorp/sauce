@@ -29,6 +29,7 @@ import { findAssociatedTokenPda } from "@solana-program/token";
 import { Rent } from "litesvm";
 
 import { nodeIo, runCli } from "../src/cli/run.js";
+import { SVM_COOK_UNITS } from "../src/svm/compute-stops.js";
 import { v12SvmEngineProgramId, v12SvmKitchenProgramId } from "../src/deployments/index.js";
 import {
   buildSetExecutionFeeInstruction,
@@ -487,6 +488,41 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
     },
     300_000,
   );
+  it("cooks three Crema sites within the cap and moves tokens only at the two admitted sites", async () => {
+    restoreVenues(harness.svm);
+    const sol = pool("crema-sol-usdc");
+    const usd = pool("crema-usdt-usdc");
+    const clock = harness.svm.getClock();
+    clock.unixTimestamp = BigInt(Math.max(manifest.unixTimestamp, usd.unixTimestamp ?? 0)) + 60n;
+    harness.svm.setClock(clock);
+    const file = program(
+      "three-crema",
+      `
+      function main(sol: Address, usd: Address, solLimit: Uint256, usdLimit: Uint256): Uint256 {
+        const a = Crema.CLMM.swap(sol, USDC, WSOL, 5000000, solLimit, 0);
+        const b = Crema.CLMM.swap(sol, USDC, WSOL, 5000000, solLimit, 0);
+        const c = Crema.CLMM.swap(usd, USDC, USDT, 5000000, usdLimit, 0);
+        return (a > 0 ? 1 : 0) + (b > 0 ? 2 : 0) + (c > 0 ? 4 : 0);
+      }`,
+    );
+    const args = [
+      "--args",
+      sol.pool,
+      usd.pool,
+      String((allIn(sol, false) * 103n) / 100n),
+      String((allIn(usd, false) * 10003n) / 10000n),
+    ];
+    const out = json(await simulate(file, ...args));
+    expect(out.ok).toBe(true);
+    expect(Number(out.computeUnits)).toBeLessThanOrEqual(SVM_COOK_UNITS);
+    const stops = out.computeStops as { skipped: boolean; idle?: boolean }[];
+    expect(stops).toHaveLength(3);
+    expect(stops.filter((stop) => stop.skipped)).toHaveLength(1);
+    expect(stops.some((stop) => stop.idle)).toBe(false);
+    expect(Number(out.returned)).toBe(
+      stops.reduce((mask, stop, i) => mask | (stop.skipped ? 0 : 1 << i), 0),
+    );
+  });
 
   it("finds each venue's pool by its key, and skips a key with no pool, given --args alone", async () => {
     restoreVenues(harness.svm);
@@ -543,6 +579,21 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
       }
     ).manifest.accounts.map((slot) => slot.derive);
     expect(derive).toContain("slot:@pool:USDC.ticks1");
+    const tx = json(
+      await sauce(
+        "tx",
+        file,
+        "--chain",
+        "solana",
+        "--rpc-url",
+        SOLANA_URL,
+        "--owner",
+        owner.signer.address,
+        ...args,
+      ),
+    );
+    expect(tx).not.toHaveProperty("computeStops");
+    expect(tx).not.toHaveProperty("computeBudget");
     const simulated = json(await simulate(file, ...args));
     expect(simulated).toMatchObject({ ok: true });
     const held = harness.svm.getAccount(potWsol).exists ? tokenAmount(harness, potWsol) : 0n;

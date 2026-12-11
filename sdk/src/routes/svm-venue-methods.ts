@@ -427,9 +427,10 @@ export function collectVenueMethods(l: SvmLowering): void {
 
     // The pool's nine accounts paying `tokenIn`, each as the router's swap takes it.
     const writable = new Set(["pool", "vaultA", "vaultB", "extra", "ticks0", "ticks1", "ticks2"]);
+    const slotDerivation = `slot:${pool.name}:${tokenIn.name}`;
     const slot = SVM_SLOT_PARTS.map((part) =>
       l.account(
-        `slot:${pool.name}:${tokenIn.name}.${part}`,
+        `${slotDerivation}.${part}`,
         `${pool.stem}${part === "pool" ? "Account" : capitalized(part)}`,
         { writable: writable.has(part) },
       ),
@@ -463,6 +464,8 @@ export function collectVenueMethods(l: SvmLowering): void {
         fn = `${fn}Stopped`;
         stop = `, ${l.value(derivation, `${pool.stem}Stop`)}`;
       }
+    } else {
+      l.unheld.push({ derive: slotDerivation, runs: l.runsOf(site.call) });
     }
     l.spliceCall(
       site,

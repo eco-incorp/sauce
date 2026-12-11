@@ -190,3 +190,32 @@ describe("each Solana swap at a price's stop, as the cook's builder names it", (
     ]);
   });
 });
+
+describe("swap sites with no compute stop", () => {
+  const phoenix = "Phoenix.Market.swap(market, USDC, WSOL, amount, 100000000000000000, 0)";
+  const dlmm = "Meteora.DLMM.swap(pair, USDC, WSOL, amount, 0)";
+  const source = (body: string) =>
+    `function main(market: Address, pair: Address, amount: Uint256, count: Uint256): Uint256 {
+      let got = 0;
+      ${body}
+      return got;
+    }`;
+
+  it.each([
+    [`got += ${phoenix}; got += ${phoenix};`, ["slot:@market:USDC", "slot:@market:USDC"], [1, 1]],
+    [`for (let i = 0; i < 3; i++) { got += ${dlmm}; }`, ["slot:@pair:USDC"], [3]],
+    [`for (let i = 0; i < count; i++) { got += ${phoenix}; }`, ["slot:@market:USDC"], [null]],
+  ] as const)("records every execution of %s", (body, derives, runs) => {
+    const compiled = compileSauceProgram("solana", source(body));
+    expect(compiled.unheldRuns).toEqual(derives.map((derive, i) => ({ derive, runs: runs[i] })));
+    const slots = Object.values(compiled.derivedAccounts!);
+    for (const derive of derives) expect(slots).toContain(`${derive}.program`);
+    expect(compiled.stoppable).toBeUndefined();
+  });
+
+  it("does not count a stop-capable venue as unheld", () => {
+    const compiled = compileSauceProgram("solana", swapAt("Orca.Whirlpool", 4));
+    expect(compiled.unheldRuns).toBeUndefined();
+    expect(compiled.stoppable).toHaveLength(1);
+  });
+});

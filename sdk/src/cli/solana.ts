@@ -2054,7 +2054,11 @@ interface Prepared {
   /** Each swap at a price's stop, in the payload's arguments: none for a program with none. */
   readonly stops?: SvmProgramStops;
   /** Works the stops out again, for the cook's own units measured, or given less (`scale`). */
-  readonly restop: (fixed?: number, scale?: number) => Promise<Prepared>;
+  readonly restop: (
+    fixed?: number,
+    scale?: number,
+    pinned?: ReadonlySet<string>,
+  ) => Promise<Prepared>;
 }
 
 /** Each of `tables`, read from the cluster: the addresses it holds. */
@@ -2148,7 +2152,11 @@ async function prepare(
     load,
     found,
   );
-  const stopsFor = (fixed?: number, scale?: number): Promise<SvmProgramStops | undefined> =>
+  const stopsFor = (
+    fixed?: number,
+    scale?: number,
+    pinned?: ReadonlySet<string>,
+  ): Promise<SvmProgramStops | undefined> =>
     ask(input.rpcUrl, "the pools the swaps stop in", () =>
       svmProgramStops(
         plain,
@@ -2158,6 +2166,7 @@ async function prepare(
         load,
         fixed,
         scale,
+        pinned,
       ),
     );
   // The program a cook runs: the plain one where no stop binds, byte for byte; else each binding
@@ -2234,8 +2243,8 @@ async function prepare(
     derived,
     lookupTables,
     ...(stops === undefined ? {} : { stops }),
-    restop: async (fixed, scale) => {
-      const again = await stopsFor(fixed, scale);
+    restop: async (fixed, scale, pinned) => {
+      const again = await stopsFor(fixed, scale, pinned);
       const recompiled = held(again);
       return {
         ...prepared,
@@ -2539,7 +2548,7 @@ async function withStops(
   if (holds(prepared.stops) && output.json.ok !== false && output.json.computeUnits !== undefined) {
     const fixed = svmCookFixedUnits(BigInt(output.json.computeUnits as string), logsOf(output));
     if (fixed < prepared.stops!.fixed.units) {
-      const loosened = await prepared.restop(fixed);
+      const loosened = await prepared.restop(fixed, undefined, new Set(prepared.stops!.pinned));
       const before = prepared.stops!.stops.map((stop) => stop.stop);
       if (loosened.stops!.stops.some((stop, i) => stop.stop !== before[i])) {
         const again = await simulate(loosened);

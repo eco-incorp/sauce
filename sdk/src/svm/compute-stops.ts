@@ -39,6 +39,7 @@ import {
   CREMA_PROGRAM_ID,
   CROPPER_PROGRAM_ID,
   DEFITUNA_PROGRAM_ID,
+  METEORA_DLMM_PROGRAM_ID,
   ORCA_WHIRLPOOL_PROGRAM_ID,
   PANCAKESWAP_CLMM_PROGRAM_ID,
   RAYDIUM_CLMM_PROGRAM_ID,
@@ -90,18 +91,22 @@ export const svmSwapCost = (program: string): SvmSwapCost => SVM_SWAP_COSTS[prog
 /** The units a Solana cook may spend: the compute-unit limit its transaction asks for. */
 export const SVM_COOK_UNITS = 1_400_000;
 
-/**
- * What the cook spends besides the venues' programs, as `sauce tx` estimates it with no simulation:
- * the Kitchen, the engine and the program's own work, `SVM_COOK_FIXED`; each swap at a price that
- * trades, the router reading its pool and arrays, the balances around it and the venue's invoke,
- * `SVM_SWAP_FIXED`; each whose pool it reads and leaves (past its limit, an adaptive fee),
- * `SVM_SWAP_IDLE`; and each with no pool at its key, `SVM_SWAP_SKIPPED`. Measured on the distributed
- * swap's program, a little above; `sauce simulate` and `sauce run` measure each cook's own.
- */
+/** The Kitchen, engine and program's own work, estimated before simulation. */
 export const SVM_COOK_FIXED = 200_000;
+/** The router's work for a trading swap, besides the venue's program. */
 export const SVM_SWAP_FIXED = 255_000;
+/** The old reservation for a pool the router reads and leaves. The allocator pins idle pools. */
 export const SVM_SWAP_IDLE = 120_000;
+/** The router's work when a key finds no pool. */
 export const SVM_SWAP_SKIPPED = 20_000;
+/** The router's work when a Crema swap can scan its slot's last tick array, up to 64 positions. */
+export const SVM_CREMA_SWAP_FIXED = 380_000;
+/** A swap held to `svmSkipStop`: its Stopped form returns before scanning or calling the venue. */
+export const SVM_SWAP_PINNED = 15_000;
+/** Estimated router and venue units for a Phoenix order, which can match more orders. */
+export const SVM_SWAP_UNHELD = 122_000;
+/** Router and venue units for a Meteora DLMM swap, at the ceiling of its supplied bin arrays. */
+export const SVM_SWAP_UNHELD_DLMM = 1_033_000;
 
 /**
  * The initialized ticks each pool that trades is charged past its walk, for a price that moves
@@ -184,6 +189,8 @@ export interface SvmComputeStop {
   readonly deepTick?: number;
   /** Where the units leave the pool too few for its swap at all: its stop skips it. */
   readonly skipped?: boolean;
+  /** The allocation holds this swap to a skip because its pool cannot trade as read. */
+  readonly idle?: true;
   /** The tighter `priceLimit`, holding the swap a tick inside `stopTick`. */
   readonly limit?: bigint;
   /** The start bound, a tick. */
@@ -523,6 +530,14 @@ function charged(pool: SvmStopPool, n: number): number {
   return cost.base * (pool.runs ?? 1) + cost.tick * (n + SVM_HEADROOM_TICKS);
 }
 
+/** Router units for a trading swap: Crema reserves its scan, and a key with no pool its skip. */
+export function svmSwapRouterUnits(pool: SvmStopPool | undefined): number {
+  if (pool === undefined) return SVM_SWAP_SKIPPED;
+  return pool.layout === "crema" && pool.arrays[0] !== undefined
+    ? SVM_CREMA_SWAP_FIXED
+    : SVM_SWAP_FIXED;
+}
+
 /**
  * The `priceLimit` that holds `pool`'s swap a tick inside `tick`, the first initialized tick it is
  * not to cross: the loosest whose own limit, by the router's arithmetic (`svmOwnLimit`), keeps the
@@ -568,6 +583,26 @@ export function svmSkipStop(paysA: boolean): bigint {
   return (paysA ? 1n : (1n << 32n) - 1n) << 192n;
 }
 
+interface StopWalk {
+  readonly pool: SvmStopPool;
+  readonly walk: SvmWalk;
+  readonly whole: number;
+}
+
+function walkOf(pool: SvmStopPool): StopWalk {
+  const walk = svmPoolWalk(pool);
+  return { pool, walk, whole: walk.none === true ? 0 : charged(pool, walk.crossed.length) };
+}
+
+/** Sort by output per unit of compute, preserving source order on a tie. */
+function rankOrder(walks: StopWalk[]): StopWalk[] {
+  return walks.sort((a, b) => {
+    const left = a.walk.output * BigInt(b.whole || 1);
+    const right = b.walk.output * BigInt(a.whole || 1);
+    return left === right ? 0 : left > right ? -1 : 1;
+  });
+}
+
 /**
  * Each pool's stop for a cook whose venues' programs may spend `budget` units between them. The pool
  * whose walk buys the most per unit of compute goes first, each walking as far as its limit takes
@@ -578,36 +613,25 @@ export function svmSkipStop(paysA: boolean): bigint {
  * not, wherever it trades past its window.
  */
 export function svmComputeStops(pools: readonly SvmStopPool[], budget: number): SvmComputeStop[] {
-  const walks = pools.map((pool, index) => ({ pool, walk: svmPoolWalk(pool), index }));
-  // The most output per unit first: a's output over its units against b's, cross-multiplied.
-  const per = ({ pool, walk }: (typeof walks)[number]): [bigint, bigint] =>
-    walk.none === true ? [0n, 1n] : [walk.output, BigInt(charged(pool, walk.crossed.length))];
-  const order = [...walks].sort((a, b) => {
-    const [outA, unitsA] = per(a);
-    const [outB, unitsB] = per(b);
-    const left = outA * unitsB;
-    const right = outB * unitsA;
-    return left === right ? a.index - b.index : left > right ? -1 : 1;
-  });
+  const stops = handOut(rankOrder(pools.map(walkOf)), budget);
+  const byName = new Map(stops.map((stop) => [stop.name, stop]));
+  return pools.map((pool) => byName.get(pool.name)!);
+}
+
+function handOut(order: readonly StopWalk[], budget: number): SvmComputeStop[] {
   let left = budget;
-  const stops = new Map<string, SvmComputeStop>();
-  order.forEach(({ pool, walk }, rank) => {
-    const whole = walk.none === true ? 0 : charged(pool, walk.crossed.length);
+  return order.map(({ pool, walk, whole }, rank) => {
     const of = { name: pool.name, ticksToLimit: walk.crossed.length, estimatedUnits: whole, rank };
-    if (walk.none === true) {
-      stops.set(pool.name, { ...of, stop: 0n, share: 0 });
-      return;
-    }
+    if (walk.none === true) return { ...of, stop: 0n, share: 0 };
     if (whole <= left) {
       left -= whole;
       // Its whole way: no stop, the plain swap, but for a walk on into its furthest tick array.
-      stops.set(pool.name, {
+      return {
         ...of,
         stop: deepBits(walk.deep),
         ...(walk.deep === undefined ? {} : { deepTick: walk.deep }),
         share: whole,
-      });
-      return;
+      };
     }
     // The most crossings what is left pays for: held a tick inside the next.
     let n = walk.crossed.length - 1;
@@ -615,8 +639,7 @@ export function svmComputeStops(pools: readonly SvmStopPool[], budget: number): 
     const stopTick = n < 0 ? undefined : walk.crossed[n]!;
     const limit = stopTick === undefined ? undefined : svmStopLimit(stopTick, pool.fee, pool.paysA);
     if (stopTick === undefined || limit === undefined) {
-      stops.set(pool.name, { ...of, stop: svmSkipStop(pool.paysA), skipped: true, share: 0 });
-      return;
+      return { ...of, stop: svmSkipStop(pool.paysA), skipped: true, share: 0 };
     }
     const share = charged(pool, n);
     left -= share;
@@ -629,7 +652,7 @@ export function svmComputeStops(pools: readonly SvmStopPool[], budget: number): 
       walk.deep !== undefined && (pool.paysA ? stopTick < walk.window : stopTick >= walk.window)
         ? walk.deep
         : undefined;
-    stops.set(pool.name, {
+    return {
       ...of,
       stop: limit | (biased(from) << 192n) | deepBits(deep),
       ...(deep === undefined ? {} : { deepTick: deep }),
@@ -637,10 +660,150 @@ export function svmComputeStops(pools: readonly SvmStopPool[], budget: number): 
       from,
       stopTick,
       share,
-    });
+    };
   });
+}
 
-  return pools.map((pool) => stops.get(pool.name)!);
+/** A swap site in source order: its derivation, pool if found, and execution count. */
+export interface SvmStopSite {
+  readonly name: string;
+  readonly pool?: Omit<SvmStopPool, "name" | "runs">;
+  readonly runs: number;
+}
+
+/** The allocator's answer, including its router reservation and remaining venue budget. */
+export interface SvmAllocation {
+  /** One for each site with a pool, in source order; `rank` is its place in the full order. */
+  readonly stops: readonly SvmComputeStop[];
+  /** Sites held to a skip because they are idle or unaffordable. */
+  readonly pinned: readonly string[];
+  readonly units: number;
+  readonly budget: number;
+}
+
+interface StopAllocationOptions {
+  /** The cook's measured units, which already include the skip paths in `pinned`. */
+  readonly fixed?: number | undefined;
+  readonly pinned?: ReadonlySet<string> | undefined;
+  readonly scale?: number | undefined;
+  /** Each Phoenix order's run count. */
+  readonly unheld?: readonly number[];
+  /** Each DLMM swap's run count. */
+  readonly unheldDlmm?: readonly number[];
+}
+
+const poolOf = (site: SvmStopSite): SvmStopPool | undefined =>
+  site.pool === undefined ? undefined : { ...site.pool, name: site.name, runs: site.runs };
+
+const skipCost = (site: SvmStopSite): number =>
+  site.runs * (site.pool === undefined ? SVM_SWAP_SKIPPED : SVM_SWAP_PINNED);
+
+function cookBudget(units: number, scale: number): number {
+  return Math.max(0, Math.floor((SVM_COOK_UNITS - units) * scale));
+}
+
+function allocation(
+  walks: readonly StopWalk[],
+  order: readonly StopWalk[],
+  stops: readonly SvmComputeStop[],
+  units: number,
+  budget: number,
+): SvmAllocation {
+  const ranks = new Map(order.map((entry, rank) => [entry.pool.name, rank]));
+  const byName = new Map(stops.map((stop) => [stop.name, stop]));
+  const pinned: string[] = [];
+  return {
+    stops: walks.map(({ pool, walk, whole }) => {
+      const rank = ranks.get(pool.name)!;
+      const stop = byName.get(pool.name);
+      if (stop !== undefined) return { ...stop, rank };
+      pinned.push(pool.name);
+      return {
+        name: pool.name,
+        rank,
+        stop: svmSkipStop(pool.paysA),
+        skipped: true,
+        share: 0,
+        ticksToLimit: walk.crossed.length,
+        estimatedUnits: whole,
+        ...(walk.none === true ? { idle: true } : {}),
+      };
+    }),
+    pinned,
+    units,
+    budget,
+  };
+}
+
+/** Budget trading sites by rank, preserving the full walks the per-swap reservation afforded. */
+export function svmAllocateStops(
+  sites: readonly SvmStopSite[],
+  options: StopAllocationOptions = {},
+): SvmAllocation {
+  return allocate(sites, options, true);
+}
+
+function allocate(
+  sites: readonly SvmStopSite[],
+  { fixed, pinned, scale = 1, unheld = [], unheldDlmm = [] }: StopAllocationOptions,
+  ranked: boolean,
+): SvmAllocation {
+  const walks: StopWalk[] = [];
+  let least = SVM_COOK_FIXED;
+  for (const runs of unheld) least += runs * SVM_SWAP_UNHELD;
+  for (const runs of unheldDlmm) least += runs * SVM_SWAP_UNHELD_DLMM;
+  for (const site of sites) {
+    least += skipCost(site);
+    const pool = poolOf(site);
+    if (pool !== undefined) walks.push(walkOf(pool));
+  }
+  const order = rankOrder([...walks]);
+  const trading = order.filter(({ walk }) => walk.none !== true);
+  const delta = ({ pool }: StopWalk): number =>
+    (pool.runs ?? 1) * (svmSwapRouterUnits(pool) - SVM_SWAP_PINNED);
+  const reserved = fixed ?? trading.reduce((units, entry) => units + delta(entry), least);
+  const reservedBudget = cookBudget(reserved, scale);
+  const baseline = handOut(trading, reservedBudget);
+  if (!ranked) return allocation(walks, order, baseline, reserved, reservedBudget);
+
+  const frozen = fixed === undefined ? undefined : pinned;
+  const whole = new Set<StopWalk>();
+  const protectedStops: SvmComputeStop[] = [];
+  let protectedUnits = 0;
+  for (let i = 0; i < trading.length; i++) {
+    const entry = trading[i]!;
+    const stop = baseline[i]!;
+    // A frozen pin is already charged in fixed and must not reserve a full walk too.
+    if (stop.skipped || stop.stopTick !== undefined || frozen?.has(entry.pool.name)) continue;
+    whole.add(entry);
+    protectedStops.push(stop);
+    protectedUnits += entry.whole;
+  }
+  let units = fixed ?? [...whole].reduce((sum, entry) => sum + delta(entry), least);
+  const admitted: StopWalk[] = [];
+  let kept: SvmComputeStop[] = [];
+  if (frozen !== undefined) {
+    kept = handOut(
+      trading.filter((entry) => !whole.has(entry) && !frozen.has(entry.pool.name)),
+      cookBudget(units, scale) - protectedUnits,
+    );
+  } else {
+    for (const entry of trading) {
+      if (whole.has(entry)) continue;
+      const candidate = fixed ?? units + delta(entry);
+      admitted.push(entry);
+      // Reserve every protected walk first. A trial may hold an admitted site tighter but may
+      // not skip any of them.
+      const trial = handOut(admitted, cookBudget(candidate, scale) - protectedUnits);
+      if (trial.some((stop) => stop.skipped === true)) {
+        admitted.pop();
+      } else {
+        units = candidate;
+        kept = trial;
+      }
+    }
+  }
+  return allocation(walks, order, protectedStops.concat(kept), units, cookBudget(units, scale));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -679,6 +842,8 @@ export interface SvmProgramStops {
    * compile to the Stopped form.
    */
   readonly binding: readonly string[];
+  /** The sites the allocator holds to the skip stop. */
+  readonly pinned: readonly string[];
   /** The units the venues' programs were given between them. */
   readonly budget: number;
   /** The cook's own units, besides the venues': the cost table's, or a simulation's. */
@@ -686,13 +851,15 @@ export interface SvmProgramStops {
   /** The units of `SVM_HEADROOM_TICKS` more crossings at every pool that trades. */
   readonly headroom: number;
   /**
-   * A swap whose runs no stop can be worked out for, where there is one: how the program names its
-   * pool, and its loop's count where the loop writes one out (null where it does not). Either that
-   * count is a value, or it is more than the cook's own units pay for, so the program leaves the loop
-   * sooner; both ways the swap runs a number of times known only as the cook runs, what it leaves
-   * the others cannot be worked out, and no swap is held. `stops` is then empty.
+   * A swap whose runs cannot be budgeted: its pool, and its written loop count (null when
+   * unknown). If even the cheapest reservation overflows, `least` names that case and the
+   * label names the largest contributor. No swap is held and `stops` is empty.
    */
-  readonly unbounded?: { readonly label: string; readonly runs: number | null };
+  readonly unbounded?: {
+    readonly label: string;
+    readonly runs: number | null;
+    readonly least?: true;
+  };
 }
 
 const SYSTEM_PROGRAM = "11111111111111111111111111111111";
@@ -730,13 +897,18 @@ const feeOf = (layout: SvmStopLayout, pool: Uint8Array, config: Uint8Array | und
  * Undefined for a program with no stops.
  */
 export async function svmProgramStops(
-  program: Pick<CompiledSauceProgram, "stoppable" | "stoppableRuns" | "derivedAccounts">,
+  program: Pick<
+    CompiledSauceProgram,
+    "stoppable" | "stoppableRuns" | "unheldRuns" | "derivedAccounts"
+  >,
   chain: CanonicalChain,
   accounts: Readonly<Record<string, string>>,
   integers: Readonly<Record<string, bigint>>,
   load: OwnedAccountLoader,
   fixed?: number,
   scale = 1,
+  pinned?: ReadonlySet<string>,
+  ranked = true,
 ): Promise<SvmProgramStops | undefined> {
   // Each swap that runs, with how many times: once outside a loop, never in a loop that never does.
   const runsOf = (derive: string): number | null =>
@@ -747,6 +919,7 @@ export async function svmProgramStops(
     .map((derive) => ({ name: derive, derive, runs: runsOf(derive) }))
     .filter((value) => value.runs !== 0);
   if (values.length === 0) return undefined;
+  const unheldRuns = program.unheldRuns ?? [];
   const derived = Object.entries(program.derivedAccounts ?? {});
   /** The account the cook gives the part `name` of the slot of `pool` paying `token`. */
   const part = (pool: string, token: string, name: string): string | undefined => {
@@ -754,21 +927,27 @@ export async function svmProgramStops(
     return at === undefined ? undefined : accounts[at];
   };
   /** No stop for any swap, for `value`'s runs. */
-  const unbounded = (value: (typeof values)[number]): SvmProgramStops => {
+  const unbounded = (
+    value: { readonly derive: string; readonly runs: number | null },
+    least?: true,
+  ): SvmProgramStops => {
     const [, pool, token] = value.derive.split(":") as [string, string, string];
     return {
       stops: [],
       binding: [],
+      pinned: [],
       budget: 0,
       fixed: { units: fixed ?? 0, measured: fixed !== undefined },
       headroom: 0,
       unbounded: {
         label: labelOf(pool, (part(pool, token, "pool") ?? "") as Address),
         runs: value.runs,
+        ...(least === undefined ? {} : { least }),
       },
     };
   };
-  const uncounted = values.find((value) => value.runs === null);
+  const uncounted =
+    values.find((value) => value.runs === null) ?? unheldRuns.find((value) => value.runs === null);
   if (uncounted !== undefined) return unbounded(uncounted);
   const rows = svmTokenRows(chain);
   const symbolOf = (mint: Address): string => rows.find((row) => row.mint === mint)?.symbol ?? mint;
@@ -776,11 +955,12 @@ export async function svmProgramStops(
     key === undefined || key === SYSTEM_PROGRAM
       ? undefined
       : ((await load(key as Address))?.data ?? undefined);
-  const pools: SvmStopPool[] = [];
+  const pools = new Map<string, NonNullable<SvmStopSite["pool"]>>();
   const seen = new Map<
     string,
     Pick<SvmPoolStop, "pool" | "label" | "venue" | "pay" | "buy"> & {
       readonly decimals: readonly [number, number];
+      readonly program: Address;
     }
   >();
   for (const value of values) {
@@ -816,8 +996,7 @@ export async function svmProgramStops(
       : limit === ""
         ? undefined
         : BigInt(limit);
-    pools.push({
-      name: value.name,
+    pools.set(value.name, {
       program: program as Address,
       layout,
       pool: account,
@@ -825,7 +1004,6 @@ export async function svmProgramStops(
       arrays,
       paysA,
       ...(priceLimit === undefined ? {} : { priceLimit }),
-      ...(value.runs === 1 ? {} : { runs: value.runs! }),
     });
     seen.set(value.name, {
       pool: address,
@@ -833,41 +1011,57 @@ export async function svmProgramStops(
       venue: venue.name,
       pay: symbolOf(payMint),
       buy: symbolOf(buyMint),
+      program: program as Address,
       decimals: [
         Number((await data(payMint))?.[44] ?? 0),
         Number((await data(buyMint))?.[44] ?? 0),
       ],
     });
   }
-  // What the cook spends on a swap each time it runs, besides its venue's program, by the cost table:
-  // one that trades more than one whose pool the router reads and leaves, and that more than a key
-  // with no pool.
-  const each = (value: (typeof values)[number]): number => {
-    const pool = pools.find((one) => one.name === value.name);
-    return pool === undefined
-      ? SVM_SWAP_SKIPPED
-      : svmPoolWalk(pool).none === true
-        ? SVM_SWAP_IDLE
-        : SVM_SWAP_FIXED;
+  const sites = values.map((value): SvmStopSite => {
+    const pool = pools.get(value.name);
+    return {
+      name: value.name,
+      runs: value.runs!,
+      ...(pool === undefined ? {} : { pool }),
+    };
+  });
+  const unheld: number[] = [];
+  const unheldDlmm: number[] = [];
+  let least = SVM_COOK_FIXED;
+  let most = {
+    value: values[0]! as { readonly derive: string; readonly runs: number | null },
+    units: -1,
   };
-  // A loop's count that the cook cannot pay for, that swap's runs alone: the program leaves the loop
-  // sooner (a `break`, a `return`), at a point known only as it runs.
-  const unpaid = values.find(
-    (value) => value.runs! > 1 && SVM_COOK_FIXED + each(value) * value.runs! > SVM_COOK_UNITS,
+  for (const entry of unheldRuns) {
+    const [, pool, token] = entry.derive.split(":") as [string, string, string];
+    const dlmm = part(pool, token, "program") === METEORA_DLMM_PROGRAM_ID;
+    (dlmm ? unheldDlmm : unheld).push(entry.runs!);
+    const units = entry.runs! * (dlmm ? SVM_SWAP_UNHELD_DLMM : SVM_SWAP_UNHELD);
+    least += units;
+    if (units > most.units) most = { value: entry, units };
+  }
+  for (const [i, site] of sites.entries()) {
+    const units = skipCost(site);
+    least += units;
+    if (units > most.units) most = { value: values[i]!, units };
+  }
+  if (fixed === undefined && least > SVM_COOK_UNITS) return unbounded(most.value, true);
+  // Even with every other site pinned, this loop's count cannot fit. It must exit early.
+  const unpaid = sites.findIndex(
+    (site) =>
+      site.runs > 1 &&
+      least - skipCost(site) + site.runs * svmSwapRouterUnits(poolOf(site)) > SVM_COOK_UNITS,
   );
-  if (unpaid !== undefined) return unbounded(unpaid);
-  // The cook's own units: as a simulation measured them, else the cost table's, each swap's as many
-  // times as it runs.
-  const units =
-    fixed ?? values.reduce((sum, value) => sum + each(value) * value.runs!, SVM_COOK_FIXED);
-  const budget = Math.max(0, Math.floor((SVM_COOK_UNITS - units) * scale));
-  const computed = new Map(svmComputeStops(pools, budget).map((stop) => [stop.name, stop]));
+  if (unpaid !== -1) return unbounded(values[unpaid]!);
+
+  const plan = allocate(sites, { fixed, scale, pinned, unheld, unheldDlmm }, ranked);
   const stops: SvmPoolStop[] = [];
-  for (const value of values) {
-    const stop = computed.get(value.name);
-    const pool = seen.get(value.name);
-    if (stop === undefined || pool === undefined) continue;
-    const { decimals, ...shown } = pool;
+  let headroom = 0;
+  for (const stop of plan.stops) {
+    const pool = seen.get(stop.name)!;
+    const { decimals, program, ...shown } = pool;
+    if (stop.share > 0) headroom += svmSwapCost(program).tick * SVM_HEADROOM_TICKS;
     stops.push({
       ...stop,
       ...shown,
@@ -885,11 +1079,10 @@ export async function svmProgramStops(
   return {
     stops,
     binding: stops.filter((stop) => stop.stop !== 0n).map((stop) => stop.name),
-    budget,
-    fixed: { units, measured: fixed !== undefined },
-    headroom: pools
-      .filter((pool) => (computed.get(pool.name)?.share ?? 0) > 0)
-      .reduce((sum, pool) => sum + svmSwapCost(pool.program).tick * SVM_HEADROOM_TICKS, 0),
+    pinned: plan.pinned,
+    budget: plan.budget,
+    fixed: { units: plan.units, measured: fixed !== undefined },
+    headroom,
   };
 }
 

@@ -53,11 +53,19 @@ import { raydiumSqrtPriceAtTick } from "../../../src/svm/venues/raydium-clmm/tic
 import {
   SVM_COOK_FIXED,
   SVM_COOK_UNITS,
+  SVM_CREMA_SWAP_FIXED,
+  SVM_HEADROOM_TICKS,
   SVM_SWAP_COSTS,
   SVM_SWAP_FIXED,
   SVM_SWAP_IDLE,
+  SVM_SWAP_PINNED,
+  SVM_SWAP_UNHELD,
+  SVM_SWAP_UNHELD_DLMM,
+  svmAllocateStops,
   svmComputeStops,
   svmPoolWalk,
+  svmOwnLimit,
+  svmTickAtSqrtPrice,
   svmSkipStop,
   type SvmComputeStop,
   type SvmStopPool,
@@ -90,6 +98,7 @@ import {
   pool,
   restoreVenues,
   SNAPSHOT,
+  Q128,
   windowBound,
   windowStop,
   SYSTEM,
@@ -101,6 +110,14 @@ import {
 } from "../../svm/venue-fixture.js";
 import type { Edit, Pool } from "../../svm/venue-fixture.js";
 import {
+  boot as bootExactIn,
+  compiled as compileExactIn,
+  cook as cookExactIn,
+  editFrozen,
+  freeze,
+  succeeded as exactInSucceeded,
+} from "./exact-in-harness.js";
+import {
   cremaFrame,
   initializedTicks,
   marginalCost,
@@ -108,7 +125,7 @@ import {
   markedTicks,
   sqrtAtCost,
 } from "./crema-order.js";
-import { SVM_SLOT, svmProgramCalling } from "./harness.js";
+import { routerSource, SVM_SLOT, svmProgramCalling, svmProgramCallingNothing } from "./harness.js";
 
 type Compiled = ReturnType<typeof compileSauceProgram>;
 
@@ -135,6 +152,15 @@ interface Order {
   trace?: boolean;
   /** More bytes to change before the cook, beside `edit`. */
   edits?: readonly Edit[];
+}
+
+function bytesLe(value: bigint, width: number): number[] {
+  return Array.from({ length: width }, (_, i) => Number((value >> BigInt(i * 8)) & 255n));
+}
+
+function holdsBound(bound: number, figures: readonly number[], factor: number): void {
+  for (const units of figures) expect(units).toBeLessThanOrEqual(bound);
+  expect(bound).toBeLessThanOrEqual(Math.ceil((Math.max(...figures) * factor) / 1000) * 1000);
 }
 
 interface Meta {
@@ -407,6 +433,22 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
       throw new Error(`the cook failed: ${outcome.reason}\n${outcome.logs.join("\n")}`);
     return outcome;
   };
+  const withoutSwap = new Map<string, Compiled>();
+  const bare = (name: string): Compiled => {
+    let program = withoutSwap.get(name);
+    if (program === undefined) {
+      program = compileSauceProgram("solana", svmProgramCallingNothing(name));
+      withoutSwap.set(name, program);
+    }
+    return program;
+  };
+  // The same cook with no swap isolates the router and the venue from entry and staging overhead.
+  const besides = async (name: string, order: Order) => {
+    const swap = succeeded(await cook(compiled(name), { ...order, trace: true }));
+    const none = succeeded(await cook(bare(name), { ...order, trace: true }));
+    const unheld = swap.units! - none.units!;
+    return { swap, unheld, router: unheld - (swap.venueUnits ?? 0) };
+  };
   const refused = (outcome: Outcome): string => {
     if (outcome.ok) throw new Error("the cook succeeded; expected a refusal");
     return outcome.reason;
@@ -455,6 +497,110 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
         : (allIn(p, paysA) * (10000n + entry.bps)) / 10000n;
     return { pool: p, pay: USDC, buy, amountIn: 1_000_000n * 10n ** 6n, priceLimit };
   };
+
+  it("bounds all eight pinned forms in both directions without a venue call", async () => {
+    const figures = [];
+    for (const entry of VENUES.filter((one) => one.venue !== "Phoenix")) {
+      const forward = await orderFor(entry);
+      const paysA = key(forward.pay) < key(forward.buy);
+      const back = {
+        ...forward,
+        pay: forward.buy,
+        buy: forward.pay,
+        amountIn: 10n * 10n ** 9n,
+        priceLimit: (allIn(forward.pool, !paysA) * 10003n) / 10000n,
+      };
+      for (const [order, direction] of [
+        [forward, paysA],
+        [back, !paysA],
+      ] as const) {
+        const { swap, router } = await besides(`${lower(entry.venue)}Stopped`, {
+          ...order,
+          stop: svmSkipStop(direction),
+        });
+        expect([swap.returned, swap.received, swap.paid, swap.cpi]).toEqual([
+          0n,
+          0n,
+          0n,
+          undefined,
+        ]);
+        figures.push(router);
+      }
+    }
+    expect(figures).toHaveLength(16);
+    expect(Math.max(...figures)).toBeLessThanOrEqual(2 * Math.min(...figures));
+    holdsBound(SVM_SWAP_PINNED, figures, 1.1);
+  });
+
+  it("bounds the Phoenix samples but not a sweep through the book", async () => {
+    const p = pool("phoenix-sol-usdc");
+    const quote = 611_315_655_913_004n; // enough to take every ask on the pinned book
+    const base: Order = { pool: p, pay: USDC, buy: WSOL, amountIn: quote, priceLimit: 0n };
+    const estimates: number[] = [];
+    for (const [priceLimit, received] of [
+      [129_025_299_800_000_000n, 1_046_000_000n], // the first ask level (3 orders)
+      [133_914_277_400_000_000n, 262_846_000_000n], // the first five levels (7 orders)
+    ] as const) {
+      const { swap, unheld } = await besides("phoenix", { ...base, priceLimit });
+      expect(swap.received).toBe(received);
+      estimates.push(unheld);
+    }
+    holdsBound(SVM_SWAP_UNHELD, estimates, 1.1);
+
+    for (const paysBase of [false, true]) {
+      const w = AccountRole.WRITABLE;
+      const r = AccountRole.READONLY;
+      const order: Order = {
+        ...base,
+        ...(paysBase ? { pay: WSOL, buy: USDC, amountIn: 135_780_380_000_000n } : {}),
+        trace: true,
+        accounts: ({ source, recipient }) => ({
+          program: { address: p.program, role: r },
+          a0: { address: p.program, role: r },
+          a1: { address: p.config, role: r },
+          a2: { address: p.pool, role: w },
+          a3: { address: harness.pot, role: r },
+          a4: { address: paysBase ? source : recipient, role: w },
+          a5: { address: paysBase ? recipient : source, role: w },
+          a6: { address: p.vaultA, role: w },
+          a7: { address: p.vaultB, role: w },
+          a8: { address: TOKEN, role: r },
+        }),
+      };
+      let lastUnits = 0;
+      let lastReceived = 0n;
+      for (const matches of [1, 5, 11, 0]) {
+        const args = {
+          lot: paysBase ? "1000000" : "1",
+          ticks: "0",
+          orders: String(matches),
+          paysBase: String(paysBase),
+        };
+        const program = compileSauceProgram("solana", svmProgramCalling("phoenixData", 9, args));
+        const swap = await cook(program, order);
+        if (paysBase && matches === 0) {
+          expect(swap).toMatchObject({ ok: false, units: SVM_COOK_UNITS });
+          continue;
+        }
+        const none = succeeded(
+          await cook(
+            compileSauceProgram("solana", svmProgramCallingNothing("phoenixData", 9, args)),
+            order,
+          ),
+        );
+        const filled = succeeded(swap);
+        const cost = filled.units! - none.units!;
+        expect(cost).toBeGreaterThan(lastUnits);
+        expect(filled.received).toBeGreaterThan(lastReceived);
+        if (matches === 0) {
+          expect(filled.received).toBe(998_100_000_000n); // all 334 asks
+          expect(cost).toBeGreaterThan(SVM_SWAP_UNHELD);
+        }
+        lastUnits = cost;
+        lastReceived = filled.received;
+      }
+    }
+  });
 
   describe("a paid swap is the per-pool helper's swap", () => {
     it.each(VENUES)(
@@ -652,6 +798,36 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
       priceLimit: order.priceLimit,
     };
   };
+
+  it("pins a pool idle at build time even if its price moves back before the cook", async () => {
+    const p = pool("orca-whirlpool-sol-usdc");
+    const order: Order = {
+      pool: p,
+      pay: USDC,
+      buy: WSOL,
+      amountIn: 10_000_000_000n * 10n ** 6n,
+      priceLimit: (allIn(p, false) * 13000n) / 10000n,
+    };
+    const live = poolOf(order);
+    const tick = svmTickAtSqrtPrice(svmOwnLimit(order.priceLimit, live.fee, false)) + 2;
+    const idle = poolOf({
+      ...order,
+      edits: [
+        { address: p.pool, offset: 65, bytes: bytesLe(raydiumSqrtPriceAtTick(tick), 16) },
+        { address: p.pool, offset: 81, bytes: bytesLe(BigInt(tick), 4) },
+      ],
+    });
+    expect(svmPoolWalk(idle).none).toBe(true);
+    expect(ranOut(await cook(compiled("orcaWhirlpool"), order))).toBe(true);
+    const plan = svmAllocateStops([{ name: "orca", pool: idle, runs: 1 }]);
+    const stop = plan.stops[0]!.stop;
+    const { swap, router } = await besides(stop === 0n ? "orcaWhirlpool" : "orcaWhirlpoolStopped", {
+      ...order,
+      stop,
+    });
+    expect([swap.received, swap.paid, swap.returned, swap.cpi]).toEqual([0n, 0n, 0n, undefined]);
+    expect(router).toBeLessThanOrEqual(SVM_SWAP_PINNED);
+  });
   // A pool's stop, as the command works it out for a cook of this one swap: the venues' share of the
   // cook's compute units, by the cost table, with nothing else to share it with.
   const stopOf = (order: Order): SvmComputeStop =>
@@ -1406,30 +1582,6 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
       new DataView(bytes.buffer).setInt32(0, tick, true);
       return { address: p.pool, offset: 206, bytes: [...bytes] };
     };
-    /** A function's program with its swap taken out: the same accounts and arguments, `main` returning 0. */
-    const withoutSwap = new Map<CremaFn, Compiled>();
-    const bare = (fn: CremaFn): Compiled => {
-      let program = withoutSwap.get(fn);
-      if (program === undefined) {
-        const source = svmProgramCalling(fn)
-          .replace(/^import [^\n]*\n/, "")
-          .replace(/\n {2}return [^\n]*\n\}\n$/, "\n  return 0;\n}\n");
-        expect(source).not.toContain("@sauce/router");
-        program = compileSauceProgram("solana", source);
-        withoutSwap.set(fn, program);
-      }
-      return program;
-    };
-    /**
-     * What a cook of `fn` spends besides the venue's own program: its units less those of the cook
-     * that calls nothing (the same accounts and arguments, `main` returning 0) and less the venue's.
-     */
-    const besides = async (fn: CremaFn, order: Order) => {
-      const swap = succeeded(await cook(compiled(fn), { ...order, trace: true }));
-      const none = succeeded(await cook(bare(fn), { ...order, trace: true }));
-      return { swap, none, router: swap.units! - none.units! - (swap.venueUnits ?? 0) };
-    };
-
     // The sorted SOL/USDC pool keeps its lower key, WSOL, as its token A, so the pair's keys and the
     // pool's own order agree.
     const sorted = pool("crema-sol-usdc");
@@ -1459,6 +1611,110 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
       buy: c.buy,
       amountIn: c.amountIn,
       priceLimit: (allIn(sorted, c.paysA) * 10005n) / 10000n,
+    });
+
+    it("bounds a real 64-read Crema trade up to the largest limit, with and without a start bound", async () => {
+      const last = sorted.payA[2]!;
+      const spacing = sortedFrame.spacing;
+      const index = Number(le(BYTES.get(last)!, 8, 2));
+      const start = -443636 + (443636 % spacing) + index * 64 * spacing;
+      const bottom = start + 63 * spacing;
+      const tick = bottom + 40;
+      const sqrt = raydiumSqrtPriceAtTick(tick);
+      const at = (pos: number) => 44 + pos * 133;
+      const marked = [...BYTES.get(last)!.subarray(at(59), at(60))];
+      marked.splice(
+        0,
+        21,
+        1,
+        ...bytesLe(BigInt(bottom), 4),
+        ...bytesLe(raydiumSqrtPriceAtTick(bottom), 16),
+      );
+      const order: Order = {
+        ...sortedOrder(CONTROLS[1]),
+        ticks: [last, SYSTEM, SYSTEM],
+        edits: [
+          tickAt(sorted, tick),
+          { address: sorted.pool, offset: 190, bytes: bytesLe(sqrt, 16) },
+          ...Array.from({ length: 63 }, (_, i) => ({ address: last, offset: at(i), bytes: [0] })),
+          { address: last, offset: at(63), bytes: marked },
+        ],
+      };
+      expect(index).toBe(130);
+      const costAt = (root: bigint) =>
+        (Q128 * E18 * 1_000_000n) / (root * root * (1_000_000n - sortedFrame.fee));
+      // Read the real scan's return, not a reimplementation: finding position 63 takes 64 reads.
+      const router = routerSource("svm").replace(
+        "function cremaStop(",
+        "export function cremaStop(",
+      );
+      const source = svmProgramCalling("cremaStopped")
+        .replace(/^import [^\n]+/, 'import { cremaStop } from "./crema-probe.js";')
+        .replace(/\n {2}return [^\n]+/, `\n  return cremaStop([${SVM_SLOT.join(", ")}], true);`);
+      const probe = compileSauceProgram("solana", source, {
+        resolve: (path) =>
+          path.includes("crema-probe") ? new TextEncoder().encode(router) : undefined,
+      });
+      expect(succeeded(await cook(probe, order)).returned).toBe((1n << 31n) + BigInt(bottom));
+
+      const near = (costAt(sqrt) * 10005n) / 10000n;
+      const maxStop = (1n << 192n) - 1n;
+      const from = ((1n << 31n) + BigInt(tick + SVM_HEADROOM_TICKS * spacing)) << 192n;
+      const figures: number[] = [];
+      for (const priceLimit of [
+        near,
+        costAt(raydiumSqrtPriceAtTick(start)),
+        near * 3n,
+        maxStop,
+        (1n << 256n) - 1n,
+      ]) {
+        const amount = priceLimit === near ? 2_267_227n : 17_672_882n;
+        for (const [name, stop] of [
+          ["crema", 0n],
+          ["cremaStopped", 0n],
+          ["cremaStopped", from | (priceLimit > maxStop ? maxStop : priceLimit)],
+        ] as const) {
+          const result = await besides(name, { ...order, priceLimit, stop });
+          expect([result.swap.received, result.swap.returned]).toEqual([amount, amount]);
+          expect(result.swap.cpi?.accounts.at(-1)).toBe(last);
+          figures.push(result.router);
+        }
+      }
+      holdsBound(SVM_CREMA_SWAP_FIXED, figures, 1.02);
+    });
+
+    it("measures the Crema own-limit slot check without changing the shipped router", async () => {
+      const router = routerSource("svm");
+      const clause = "  if (!ok || slot[6].address == 0) {";
+      expect(router.split(clause)).toHaveLength(2);
+      const noClause = router.replace(clause, "  if (!ok) {");
+      const source = svmProgramCalling("cremaAtLimit").replace(
+        '"@sauce/router"',
+        '"./crema-probe.js"',
+      );
+      const compile = (text: string) =>
+        compileSauceProgram("solana", source, {
+          resolve: (path) =>
+            path.includes("crema-probe") ? new TextEncoder().encode(text) : undefined,
+        });
+      const original = compile(router);
+      const trimmed = compile(noClause);
+      expect(original.bytecode).toEqual(compiled("cremaAtLimit").bytecode);
+      for (const c of CONTROLS) {
+        for (const fill of [true, false]) {
+          const order = sortedOrder(c);
+          const price = fill ? order.priceLimit : (allIn(sorted, c.paysA) * 9990n) / 10000n;
+          const args = {
+            ...order,
+            limit: sqrtAtCost(price, sortedFrame.fee, c.paysA),
+            trace: true,
+          };
+          const swap = succeeded(await cook(original, args));
+          const less = succeeded(await cook(trimmed, args));
+          expect([swap.received, swap.paid]).toEqual([less.received, less.paid]);
+          expect(swap.units!).toBeGreaterThan(less.units!);
+        }
+      }
     });
 
     it("keeps USDT, the higher key, as its token A, and its map marks two of the five arrays", () => {
@@ -2073,6 +2329,25 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
         },
         120_000,
       );
+
+      it.each(["crema", "cremaStopped"])(
+        "%s: a 64-position idle scan and a 48-position fill fit the trade reserve",
+        async (fn) => {
+          const down = orderOf(DIRECTIONS[1]);
+          const { swap, router } = await besides(fn, down);
+          expect(swap.received).toBeGreaterThan(0n);
+          expect(router).toBeLessThanOrEqual(SVM_CREMA_SWAP_FIXED);
+          const idle = await besides(fn, {
+            ...down,
+            edits: [
+              tickAt(usdtUsdc, 10),
+              { address: ARRAY.get(3465)!, offset: 44 + 47 * 133, bytes: [0] },
+            ],
+          });
+          expect([idle.swap.returned, idle.swap.cpi]).toEqual([0n, undefined]);
+          expect(idle.router).toBeLessThanOrEqual(SVM_CREMA_SWAP_FIXED);
+        },
+      );
     });
 
     // The sorted SOL/USDC pool keeps its lower key, WSOL, as its token A, so the pair's keys and the
@@ -2126,5 +2401,112 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
         120_000,
       );
     });
+  });
+});
+
+describeSvm("Meteora DLMM's unheld compute reservation", () => {
+  const pair = pool("meteora-dlmm-sol-usdc");
+  const vaultX = "EYj9xKw6ZszwpyNibHY7JD5o3QgTVrSdcBp1fMJhrR9o" as Address;
+  const vaultY = "CoaxzEh8p5YyGLcj36Eo3cUThVJxeKCs7qvLAGDYwBcz" as Address;
+  const eventAuthority = "D1ZN9Wj1fRSUQfCjhvnu1hqDMT7hzjzBBpi12nVniYD6" as Address;
+  const oracle = "59YuGWPunbchD2mbi9U7qvjWQKQReGeepn4ZSr9zz9Li" as Address;
+  // The fixture's adjoining arrays, by index. The active bin (-6260) lives in -90.
+  const arrays = {
+    [-89]: "8CRkBdY5RkDRDBAZFKwRBpfe2JSWoPqM8jfr14KUXMpF" as Address,
+    [-90]: "EsMdTh8Ce3fdpQoLGhbuqrXKQnZTUQfVpKAbokm6QjYC" as Address,
+    [-91]: "BQfCpu2aNw3CXe4SQbDHY6goR6kZgSGakDs9yMqh6Bhv" as Address,
+  };
+
+  it("bounds the swap at the 140- and 70-bin ceilings", async () => {
+    const figures: number[] = [];
+    for (const [paysX, token2022, amountIn] of [
+      [true, false, 22_904_853_218_458n],
+      [false, false, 1_126_032_036_728n],
+      [true, true, 13_508_994_255_884n],
+      [false, true, 697_930_614_692n],
+    ] as const) {
+      const on = await bootExactIn(
+        1_783_355_400n,
+        ["meteora-dlmm"],
+        [[pair.program, "meteora-dlmm.so.gz"]],
+      );
+      const account = (at: Address) => {
+        const found = on.svm.getAccount(at);
+        if (!found.exists) throw new Error(`no fixture account ${at}`);
+        return found;
+      };
+      if (token2022) {
+        for (const at of [USDC, vaultY]) {
+          on.svm.setAccount({ ...account(at), programAddress: TOKEN_2022 });
+        }
+        freeze(on, [USDC, vaultY]);
+      }
+
+      const active = paysX ? -6231 : -6300;
+      const activeOffset = 76;
+      const positionOffset = 56;
+      const binCount = 70;
+      const binWidth = 144;
+      const slot = [arrays[-90], arrays[paysX ? -91 : -89], SYSTEM];
+      editFrozen(on, pair.pool, activeOffset, bytesLe(BigInt(active), 4));
+      const before = slot.slice(0, token2022 ? 1 : 2).map((at, index) => {
+        const data = Uint8Array.from(account(at).data);
+        const view = new DataView(data.buffer);
+        const arrayIndex = index === 0 ? -90 : paysX ? -91 : -89;
+        for (let i = 0; i < binCount; i++) {
+          const pos = positionOffset + i * binWidth;
+          if (arrayIndex * binCount + i !== active)
+            view.setBigUint64(pos + (paysX ? 0 : 8), 0n, true);
+          const bought = pos + (paysX ? 8 : 0);
+          if (view.getBigUint64(bought, true) === 0n)
+            view.setBigUint64(bought, 10_000_000_000n, true);
+        }
+        editFrozen(on, at, 0, [...data]);
+        return data;
+      });
+
+      const order = {
+        slot: [
+          { address: pair.program },
+          { address: pair.pool, writable: true },
+          { address: eventAuthority },
+          { address: vaultX, writable: true },
+          { address: vaultY, writable: true },
+          { address: oracle, writable: true },
+          ...slot.map((address) => ({ address, writable: address !== SYSTEM })),
+        ],
+        pay: paysX ? WSOL : USDC,
+        buy: paysX ? USDC : WSOL,
+        minOut: 1n,
+        amountIn,
+        payProgram: token2022 && !paysX ? TOKEN_2022 : TOKEN,
+        buyProgram: token2022 && paysX ? TOKEN_2022 : TOKEN,
+      };
+      const filled = exactInSucceeded(
+        await cookExactIn(on, compileExactIn("meteoraDlmm", 9), order, pair.program),
+      );
+      const ending = i32(account(pair.pool).data, activeOffset);
+      const changed = before.reduce((n, data, j) => {
+        const after = account(slot[j]!).data;
+        for (let i = 0; i < binCount; i++) {
+          const pos = positionOffset + i * binWidth;
+          if (le(data, pos, 16) !== le(after, pos, 16)) n++;
+        }
+        return n;
+      }, 0);
+      const bins = token2022 ? 70 : 140;
+      expect([Math.abs(ending - active) + 1, changed]).toEqual([bins, bins]);
+      expect(filled.call?.data.slice(0, 16)).toBe(
+        token2022 ? "414b3f4ceb5b5b88" : "f8c69e91e17587c8",
+      );
+      expect([filled.paid, filled.returned]).toEqual([amountIn, filled.received]);
+      expect(filled.received).toBeGreaterThan(0n);
+      const bare = exactInSucceeded(
+        await cookExactIn(on, compileExactIn("", 9), order, pair.program),
+      );
+      figures.push(Number(filled.cu - bare.cu));
+    }
+    expect(Math.max(...figures)).toBeGreaterThan(2 * SVM_SWAP_UNHELD);
+    holdsBound(SVM_SWAP_UNHELD_DLMM, figures, 1.1);
   });
 });
