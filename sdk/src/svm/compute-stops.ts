@@ -681,10 +681,13 @@ export interface SvmAllocation {
   readonly budget: number;
 }
 
+/** A name freezes a site; a previous stop also keeps its skip argument and idle classification. */
+type FrozenPins = ReadonlySet<string> | ReadonlyMap<string, SvmPoolStop>;
+
 interface StopAllocationOptions {
   /** The cook's measured units, which already include the skip paths in `pinned`. */
   readonly fixed?: number | undefined;
-  readonly pinned?: ReadonlySet<string> | undefined;
+  readonly pinned?: FrozenPins | undefined;
   readonly scale?: number | undefined;
   /** Each Phoenix order's run count. */
   readonly unheld?: readonly number[];
@@ -692,11 +695,17 @@ interface StopAllocationOptions {
   readonly unheldDlmm?: readonly number[];
 }
 
+const previousPins = (
+  pins: FrozenPins | undefined,
+): ReadonlyMap<string, SvmPoolStop> | undefined =>
+  pins !== undefined && "get" in pins ? pins : undefined;
+
 const poolOf = (site: SvmStopSite): SvmStopPool | undefined =>
   site.pool === undefined ? undefined : { ...site.pool, name: site.name, runs: site.runs };
 
-const skipCost = (site: SvmStopSite): number =>
-  site.runs * (site.pool === undefined ? SVM_SWAP_SKIPPED : SVM_SWAP_PINNED);
+const skipCost = (site: SvmStopSite, pins?: FrozenPins): number =>
+  site.runs *
+  (site.pool === undefined && !pins?.has(site.name) ? SVM_SWAP_SKIPPED : SVM_SWAP_PINNED);
 
 function cookBudget(units: number, scale: number): number {
   return Math.max(0, Math.floor((SVM_COOK_UNITS - units) * scale));
@@ -753,28 +762,36 @@ function allocate(
   for (const runs of unheld) least += runs * SVM_SWAP_UNHELD;
   for (const runs of unheldDlmm) least += runs * SVM_SWAP_UNHELD_DLMM;
   for (const site of sites) {
-    least += skipCost(site);
+    least += skipCost(site, pinned);
     const pool = poolOf(site);
     if (pool !== undefined) walks.push(walkOf(pool));
   }
   const order = rankOrder([...walks]);
-  const trading = order.filter(({ walk }) => walk.none !== true);
+  const trading = order.filter(({ pool, walk }) => walk.none !== true && !pinned?.has(pool.name));
   const delta = ({ pool }: StopWalk): number =>
     (pool.runs ?? 1) * (svmSwapRouterUnits(pool) - SVM_SWAP_PINNED);
-  const reserved = fixed ?? trading.reduce((units, entry) => units + delta(entry), least);
+  // Fallback still tests the per-swap budget, not a second round of ranked refunds. Charge
+  // its trading-path estimate even for a site pinned for cost, but not for a build-time idle pin.
+  const prior = previousPins(pinned);
+  const reserved =
+    fixed ??
+    (ranked ? trading : order).reduce((units, entry) => {
+      const pin = prior?.get(entry.pool.name);
+      return pin?.idle === true || (pin === undefined && entry.walk.none === true)
+        ? units
+        : units + delta(entry);
+    }, least);
   const reservedBudget = cookBudget(reserved, scale);
   const baseline = handOut(trading, reservedBudget);
   if (!ranked) return allocation(walks, order, baseline, reserved, reservedBudget);
 
-  const frozen = fixed === undefined ? undefined : pinned;
   const whole = new Set<StopWalk>();
   const protectedStops: SvmComputeStop[] = [];
   let protectedUnits = 0;
   for (let i = 0; i < trading.length; i++) {
     const entry = trading[i]!;
     const stop = baseline[i]!;
-    // A frozen pin is already charged in fixed and must not reserve a full walk too.
-    if (stop.skipped || stop.stopTick !== undefined || frozen?.has(entry.pool.name)) continue;
+    if (stop.skipped || stop.stopTick !== undefined) continue;
     whole.add(entry);
     protectedStops.push(stop);
     protectedUnits += entry.whole;
@@ -782,9 +799,9 @@ function allocate(
   let units = fixed ?? [...whole].reduce((sum, entry) => sum + delta(entry), least);
   const admitted: StopWalk[] = [];
   let kept: SvmComputeStop[] = [];
-  if (frozen !== undefined) {
+  if (fixed !== undefined && pinned !== undefined) {
     kept = handOut(
-      trading.filter((entry) => !whole.has(entry) && !frozen.has(entry.pool.name)),
+      trading.filter((entry) => !whole.has(entry)),
       cookBudget(units, scale) - protectedUnits,
     );
   } else {
@@ -907,7 +924,7 @@ export async function svmProgramStops(
   load: OwnedAccountLoader,
   fixed?: number,
   scale = 1,
-  pinned?: ReadonlySet<string>,
+  pinned?: FrozenPins,
   ranked = true,
 ): Promise<SvmProgramStops | undefined> {
   // Each swap that runs, with how many times: once outside a loop, never in a loop that never does.
@@ -1042,7 +1059,7 @@ export async function svmProgramStops(
     if (units > most.units) most = { value: entry, units };
   }
   for (const [i, site] of sites.entries()) {
-    const units = skipCost(site);
+    const units = skipCost(site, pinned);
     least += units;
     if (units > most.units) most = { value: values[i]!, units };
   }
@@ -1051,6 +1068,7 @@ export async function svmProgramStops(
   const unpaid = sites.findIndex(
     (site) =>
       site.runs > 1 &&
+      !pinned?.has(site.name) &&
       least - skipCost(site) + site.runs * svmSwapRouterUnits(poolOf(site)) > SVM_COOK_UNITS,
   );
   if (unpaid !== -1) return unbounded(values[unpaid]!);
@@ -1058,7 +1076,13 @@ export async function svmProgramStops(
   const plan = allocate(sites, { fixed, scale, pinned, unheld, unheldDlmm }, ranked);
   const stops: SvmPoolStop[] = [];
   let headroom = 0;
+  const prior = previousPins(pinned);
   for (const stop of plan.stops) {
+    const frozen = prior?.get(stop.name);
+    if (frozen !== undefined) {
+      stops.push({ ...frozen, rank: stop.rank });
+      continue;
+    }
     const pool = seen.get(stop.name)!;
     const { decimals, program, ...shown } = pool;
     if (stop.share > 0) headroom += svmSwapCost(program).tick * SVM_HEADROOM_TICKS;
@@ -1075,11 +1099,23 @@ export async function svmProgramStops(
           }),
     });
   }
+  // A pool missing from a later read still has the stop the original cook bound for it.
+  if (prior !== undefined) {
+    for (const value of values) {
+      const frozen = prior.get(value.name);
+      if (frozen !== undefined && !seen.has(value.name)) {
+        stops.push({ ...frozen, rank: stops.length });
+      }
+    }
+  }
 
   return {
     stops,
     binding: stops.filter((stop) => stop.stop !== 0n).map((stop) => stop.name),
-    pinned: plan.pinned,
+    pinned:
+      prior === undefined
+        ? plan.pinned
+        : stops.filter((stop) => stop.skipped).map((stop) => stop.name),
     budget: plan.budget,
     fixed: { units: plan.units, measured: fixed !== undefined },
     headroom,

@@ -872,29 +872,61 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
       ),
     );
     setTokenAccount(harness, potUsdc, USDC, pot, 2_465_054_939n);
-    // Quote from the old price, but let each simulator's account snapshot see the market
-    // after the price returns. Keep this distinction when the reserved plan is built.
+    // The pool moves back after the first plan, so its next allocation read as well as the
+    // simulator's account snapshot sees the recovered price.
     const fetchMarket = globalThis.fetch;
     shim.staleRead(idle.pool, bytes);
+    let marketRecovered = false;
+    let replannedAtRecoveredPrice = false;
     globalThis.fetch = async (input, init) => {
       const response = await fetchMarket(input, init);
       const req = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-      if (req?.method !== "getMultipleAccounts" || !req.params[0].includes(pot)) return response;
-      const index = req.params[0].indexOf(idle.pool);
-      if (index < 0) return response;
+      if (req?.method !== "getMultipleAccounts" || !req.params[0].includes(idle.pool))
+        return response;
+      if (marketRecovered) {
+        if (!req.params[0].includes(pot)) replannedAtRecoveredPrice = true;
+        return response;
+      }
+      if (!req.params[0].includes(pot)) return response;
+      marketRecovered = true;
+      shim.staleRead(idle.pool, undefined);
       const answer = await response.json();
-      answer.result.value[index].data[0] = Buffer.from(BYTES.get(idle.pool)!).toString("base64");
+      answer.result.value[req.params[0].indexOf(idle.pool)].data[0] = Buffer.from(
+        BYTES.get(idle.pool)!,
+      ).toString("base64");
       return Response.json(answer);
     };
     try {
       // Both original fills held on four sites: ranked 20,932,486,145, reserved 20,933,084,824.
       const replay = json(await simulate(addIdle, ...args));
+      expect(replannedAtRecoveredPrice).toBe(true);
       expect(replay).toMatchObject({ computeAllocation: "reserved", returned: "20933084824" });
       const sites = replay.computeStops as { idle?: boolean; stop: string }[];
       expect(sites.filter((site) => site.idle === true)).toEqual([
         expect.objectContaining({ stop: svmSkipStop(false).toString() }),
       ]);
       expect(Number(replay.computeUnits)).toBeLessThanOrEqual(SVM_COOK_UNITS);
+
+      // Exhaust compute outside the swap. The CLI tightens twice, but cannot change this site's
+      // original skip even though every later pool read says it can trade.
+      const pressured = program(
+        "allocator-idle-under-pressure",
+        `function main(pool: Address, runs: Uint256): Uint256 {
+          let total = Orca.Whirlpool.swap(pool, USDC, WSOL, 1000000, ${limit}, 0);
+          for (let i = 0; i < runs; i++) { total += pot.USDC; }
+          return total;
+        }`,
+      );
+      marketRecovered = false;
+      replannedAtRecoveredPrice = false;
+      shim.staleRead(idle.pool, bytes);
+      const exhausted = await simulate(pressured, "--args", idle.pool, "20000");
+      expect(exhausted.code).toBe(1);
+      expect(replannedAtRecoveredPrice).toBe(true);
+      expect(JSON.parse(exhausted.stdout)).toMatchObject({
+        computeRefused: expect.stringContaining("worked out three times"),
+        computeStops: [{ idle: true, stop: svmSkipStop(false).toString() }],
+      });
     } finally {
       globalThis.fetch = fetchMarket;
       shim.staleRead(idle.pool, undefined);

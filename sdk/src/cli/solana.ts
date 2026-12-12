@@ -92,6 +92,7 @@ import {
   SVM_COOK_UNITS,
   svmProgramStops,
   svmStopValues,
+  type SvmPoolStop,
   type SvmProgramStops,
 } from "../svm/compute-stops.js";
 import type { SvmSlot } from "../svm/pool-slot.js";
@@ -2072,11 +2073,7 @@ interface Prepared {
   readonly ranked: boolean;
   readonly reserved: () => Promise<Prepared>;
   /** Works the stops out again, for the cook's own units measured, or given less (`scale`). */
-  readonly restop: (
-    fixed?: number,
-    scale?: number,
-    pinned?: ReadonlySet<string>,
-  ) => Promise<Prepared>;
+  readonly restop: (fixed?: number, scale?: number) => Promise<Prepared>;
 }
 
 /** Each of `tables`, read from the cluster: the addresses it holds. */
@@ -2173,7 +2170,7 @@ async function prepare(
   const stopsFor = (
     fixed?: number,
     scale?: number,
-    pinned?: ReadonlySet<string>,
+    pinned?: ReadonlyMap<string, SvmPoolStop>,
     ranked = true,
   ): Promise<SvmProgramStops | undefined> =>
     ask(input.rpcUrl, "the pools the swaps stop in", () =>
@@ -2263,17 +2260,20 @@ async function prepare(
     derived,
     lookupTables,
     ranked: true,
-    reserved: () => replan(false),
+    reserved: () => replan(stops, false),
     ...(stops === undefined ? {} : { stops }),
-    restop: (fixed, scale, pinned) => replan(true, fixed, scale, pinned),
+    restop: (fixed, scale) => replan(stops, true, fixed, scale),
   };
 
   async function replan(
+    previous: SvmProgramStops | undefined,
     ranked: boolean,
     fixed?: number,
     scale?: number,
-    pinned?: ReadonlySet<string>,
   ): Promise<Prepared> {
+    const pinned = previous?.pinned.length
+      ? new Map(previous.stops.filter((stop) => stop.skipped).map((stop) => [stop.name, stop]))
+      : undefined;
     const again = await stopsFor(fixed, scale, pinned, ranked);
     const recompiled = held(again);
     return {
@@ -2282,7 +2282,7 @@ async function prepare(
       program: recompiled,
       bytecode: svmPayload(recompiled, input.args, svmStopValues(again, recompiled)),
       ...(again === undefined ? {} : { stops: again }),
-      restop: (fixed, scale, pinned) => replan(ranked, fixed, scale, pinned),
+      restop: (fixed, scale) => replan(again, ranked, fixed, scale),
     };
   }
 
@@ -2686,7 +2686,7 @@ async function withStops(first: Prepared, input: SvmCookInput): Promise<CheckedA
   if (holds(prepared.stops) && output.json.ok !== false && output.json.computeUnits !== undefined) {
     const fixed = svmCookFixedUnits(BigInt(output.json.computeUnits as string), logsOf(output));
     if (fixed < prepared.stops!.fixed.units) {
-      const loosened = await prepared.restop(fixed, undefined, new Set(prepared.stops!.pinned));
+      const loosened = await prepared.restop(fixed);
       const before = prepared.stops!.stops.map((stop) => stop.stop);
       if (loosened.stops!.stops.some((stop, i) => stop.stop !== before[i])) {
         const again = await simulate(loosened);
