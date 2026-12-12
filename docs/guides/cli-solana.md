@@ -280,6 +280,9 @@ for a reason other than compute and the per-swap reservation passes simulation, 
 with `computeAllocationReason` explaining why the check did not run. Both plans are simulated on
 one snapshot of the cook's accounts with the same setup facts, read once. The comparison does not
 install the local simulator.
+If the local simulator is unavailable, `tx` can return an unchecked estimate and `run` can use
+the cluster's simulation before sending, but `run` stops if the ranked plan already reverted
+and the fallback could not be checked. RPC and release-check errors stop the command.
 
 `tx` takes its budget from the cost table, so the cook it builds can differ from the one `simulate`
 reports. A Phoenix order's units are estimated: one that matches many resting orders can use more.
