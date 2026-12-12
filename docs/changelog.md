@@ -146,9 +146,10 @@ No language change.
   Crema with Phoenix, 29 bytes. Simulate a cook near the 1,400,000-unit cap before sending it.
 
 - **Changed (Solana):** RPC and release-check errors during a swap-budget simulation now stop
-  `sauce run` instead of becoming a note. If only the local simulator is unavailable, `run`
-  can still use the cluster's simulation before sending; `sauce tx` and `sauce_tx` can return an
-  unchecked estimate.
+  `sauce run` instead of becoming a note. They can also stop `sauce tx` and `sauce_tx` when those
+  commands simulate the two plans. If only the local simulator is unavailable, `run` can still use
+  the cluster's simulation before sending; `sauce tx` and `sauce_tx` can return an unchecked
+  estimate.
 
 ### SDK
 
