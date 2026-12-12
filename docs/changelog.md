@@ -154,6 +154,12 @@ No language change.
   `unheldRuns`, one entry per Phoenix or Meteora DLMM swap site: its account derivation and run
   count, or `null` when the program supplies the loop count at run time.
 
+### The testing kit
+
+- **Changed (Solana):** `SolanaTestChain.run` and `simulate` budget swaps in the same order as the
+  command and reserve compute for each Phoenix and Meteora DLMM swap. Near the compute cap, a
+  cook may hold or skip different pools than it did in 1.2.1.
+
 ## SDK 1.2.1 — 2026-12-11
 
 Compiler 2.6.4, v12-evm 1.5.0, kitchen-evm 1.5.0, v12-svm 1.4.1 and kitchen-svm 1.1.0. Same compiler
