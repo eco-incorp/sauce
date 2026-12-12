@@ -36,19 +36,35 @@ export const svmRanOutOfUnits = (logs: readonly string[]): boolean =>
 const grouped = (units: number): string => units.toLocaleString("en-US");
 
 /** Why no swap is held where one runs a number of times known only as the cook runs. */
-const unboundedLine = ({ label, runs }: NonNullable<SvmStops["unbounded"]>): string =>
-  runs === null
+const unboundedLine = ({ label, runs, least }: NonNullable<SvmStops["unbounded"]>): string => {
+  if (least === true) {
+    return (
+      "No pool is held to a stop: the cook's own work, its swaps no stop can hold and the " +
+      "least each other swap costs need more compute units than one cook has " +
+      `(the swap in ${label} the most${runs === 1 ? "" : `, run ${runs} times`}), so none are left ` +
+      "to share out. Every swap is the plain one"
+    );
+  }
+  return runs === null
     ? `No pool is held to a stop: the swap in ${label} runs in a loop whose count the program does ` +
-      "not write out, so how many units it leaves the other swaps is known only as the cook runs. " +
-      "Every swap is the plain one; a loop written `for (let i = 0; i < 3; i++)` has its stops worked out"
+        "not write out, so how many units it leaves the other swaps is known only as the cook runs. " +
+        "Every swap is the plain one; a loop written `for (let i = 0; i < 3; i++)` has its stops worked out"
     : `No pool is held to a stop: the swap in ${label} runs in a loop written to run it more times ` +
-      "than one cook's compute units pay for, so the program leaves the loop sooner, at a point " +
-      "known only as the cook runs. Every swap is the plain one";
+        "than one cook's compute units pay for, so the program leaves the loop sooner, at a point " +
+        "known only as the cook runs. Every swap is the plain one";
+};
 
 /** A line for each pool a stop holds or skips: what a person reads. */
 export function svmStopLines(stops: SvmStops): string[] {
   if (stops.unbounded !== undefined) return [unboundedLine(stops.unbounded)];
   return stops.stops.flatMap((stop) => {
+    if (stop.idle === true) {
+      return [
+        `${stop.label} is held to a skip: its price is past its limit, or it has nothing to trade ` +
+          "at its price, as the cook is built, so a price that comes back before the cook lands " +
+          "does not trade it without units",
+      ];
+    }
     if (stop.skipped === true) {
       return [
         `${stop.label} is skipped: the pools ahead of it leave too few compute units for its swap ` +
@@ -65,12 +81,32 @@ export function svmStopLines(stops: SvmStops): string[] {
   });
 }
 
+export type ComputeAllocation =
+  | { readonly kind: "ranked" | "reserved" }
+  | { readonly kind: "unchecked"; readonly reason: string };
+
+export function allocationLine(allocation: ComputeAllocation): string | undefined {
+  if (allocation.kind === "ranked") return undefined;
+  if (allocation.kind === "unchecked") {
+    return `compute stops: the check against the per-swap reservation did not run: ${allocation.reason}`;
+  }
+  return "compute stops: the ranked allocation failed the program's own check in simulation; used the per-swap reservation instead";
+}
+
 /** The stops as `--json` and the MCP server give them. */
-export function svmStopsJson(stops: SvmStops): Record<string, unknown> {
+export function svmStopsJson(
+  stops: SvmStops,
+  allocation: ComputeAllocation,
+): Record<string, unknown> {
+  const allocationJson = {
+    computeAllocation: allocation.kind,
+    ...(allocation.kind === "unchecked" ? { computeAllocationReason: allocation.reason } : {}),
+  };
   if (stops.unbounded !== undefined) {
-    return { computeStops: [], noComputeStops: unboundedLine(stops.unbounded) };
+    return { ...allocationJson, computeStops: [], noComputeStops: unboundedLine(stops.unbounded) };
   }
   return {
+    ...allocationJson,
     computeStops: stops.stops.map((stop) => ({
       pool: stop.pool,
       label: stop.label,
@@ -78,6 +114,7 @@ export function svmStopsJson(stops: SvmStops): Record<string, unknown> {
       stop: stop.stop.toString(),
       held: stop.stopTick !== undefined,
       skipped: stop.skipped === true,
+      ...(stop.idle === true ? { idle: true } : {}),
       ...(stop.stopTick === undefined ? {} : { stopTick: stop.stopTick }),
       ...(stop.stopPrice === undefined ? {} : { stopPrice: stop.stopPrice }),
       ...(stop.deepTick === undefined ? {} : { deepTick: stop.deepTick }),

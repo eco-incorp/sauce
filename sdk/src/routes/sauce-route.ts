@@ -43,6 +43,7 @@ import {
 } from "./token-rewrite.js";
 import { resolveTokenMap, svmTokenRows } from "./token-registry.js";
 import { rewriteSvmTokenSyntax } from "./svm-token-rewrite.js";
+import type { SvmUnheldRun } from "./svm-lowering.js";
 import { rewriteContractResults } from "./contract-results.js";
 import {
   freeReadsIn,
@@ -369,6 +370,11 @@ export interface CompiledSauceProgram {
    */
   readonly stoppableRuns?: Readonly<Record<string, number | null>>;
   /**
+   * Each Solana namespace swap that takes no stop, by its slot derivation and run count.
+   * A loop whose count is not written out has `runs: null`.
+   */
+  readonly unheldRuns?: readonly SvmUnheldRun[];
+  /**
    * On Solana, where the program first names the Pot (`pot`, where nothing else binds it), 1-based.
    * A program that names it anywhere acts as the Pot throughout: every account it acts with, its
    * token writes' and `ctx.self()`'s included, derives from the Pot (`pot`, `pot:<token>`), which a
@@ -488,6 +494,7 @@ export function compileSauceProgram(
     ...(derivedValues.length === 0 ? {} : { derivedValues }),
     ...(program.stoppable === undefined ? {} : { stoppable: program.stoppable }),
     ...(program.stoppableRuns === undefined ? {} : { stoppableRuns: program.stoppableRuns }),
+    ...(program.unheldRuns === undefined ? {} : { unheldRuns: program.unheldRuns }),
     ...(program.potMention === undefined ? {} : { potMention: program.potMention }),
     entrySignature: program.entrySignature,
     source: program.source,
@@ -518,6 +525,7 @@ function compileForChain(
   readonly derivedValues?: Readonly<Record<string, string>>;
   readonly stoppable?: readonly string[];
   readonly stoppableRuns?: Readonly<Record<string, number | null>>;
+  readonly unheldRuns?: readonly SvmUnheldRun[];
   readonly potMention?: SourcePosition;
   readonly entryParams: RsCompileResult["entryParams"];
   readonly entrySignature: EntrySignature;
@@ -761,6 +769,7 @@ function compileForChain(
   let derivedValues: Readonly<Record<string, string>> | undefined;
   let stoppable: readonly string[] | undefined;
   let stoppableRuns: Readonly<Record<string, number | null>> | undefined;
+  let unheldRuns: readonly SvmUnheldRun[] | undefined;
   // Where the program first names the Pot, which makes its accounts the Pot's (svm).
   let potMention: SourcePosition | undefined;
   // The holders the token pass read by a name the program does not declare (EVM).
@@ -788,6 +797,7 @@ function compileForChain(
       derivedValues = lowered.values;
       stoppable = lowered.stoppable;
       stoppableRuns = lowered.stoppableRuns;
+      unheldRuns = lowered.unheldRuns;
       if (lowered.namesPot === true) {
         // Its first read of the Pot: a `pot.owner` reads the Pot's owner, and names no Pot.
         const program = parseSauce(sauce);
@@ -961,6 +971,7 @@ function compileForChain(
     ...(derivedValues === undefined ? {} : { derivedValues }),
     ...(stoppable === undefined ? {} : { stoppable }),
     ...(stoppableRuns === undefined ? {} : { stoppableRuns }),
+    ...(unheldRuns === undefined ? {} : { unheldRuns }),
     ...(potMention === undefined ? {} : { potMention }),
   };
 }

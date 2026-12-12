@@ -402,6 +402,8 @@ The cook runs out of compute units with every pool's stop worked out three times
 
 **Fix.** Offer fewer pools, or a tighter price limit, and simulate again.
 
+[How `sauce tx` budgets a cook's swaps](cli-solana.md#swaps-and-compute).
+
 ### `… below its rent-exempt minimum`, or the fee payer holds less than the fee
 
 **Cause.** The owner pays rent for new accounts (the Pot, a token account, a code buffer) and the

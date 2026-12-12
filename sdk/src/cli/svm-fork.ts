@@ -27,7 +27,7 @@ import type { Clock as ClockType, LiteSVM as LiteSVMType } from "litesvm";
 import type { SimulatedAccount } from "../svm/index.js";
 
 import { CliError } from "./args.js";
-import { LITESVM_EXTRA, provide } from "./optional.js";
+import { LITESVM_EXTRA, provide, sourceOf } from "./optional.js";
 
 type Rpc = ReturnType<typeof createSolanaRpc>;
 
@@ -211,6 +211,9 @@ export interface ForkProgram {
   readonly code: Uint8Array;
 }
 
+/** An optional simulator is unavailable; release, RPC and program errors are not this error. */
+export class SimulatorUnavailableError extends CliError {}
+
 /**
  * Opens a local copy of `keys` as the cluster holds them, with `programs.engine` and
  * `programs.kitchen` at their ids, running the code given: the caller resolves each
@@ -223,13 +226,21 @@ export async function openFork(
   keys: readonly Address[],
   programs: { readonly engine: ForkProgram; readonly kitchen: ForkProgram },
   snapshot: ForkSnapshot = forkSnapshot(),
+  { install = true }: { readonly install?: boolean } = {},
 ): Promise<Fork> {
-  await provide(LITESVM_EXTRA);
+  try {
+    if (!install && sourceOf(LITESVM_EXTRA) === "missing") {
+      throw new CliError("LiteSVM is not installed for this sauce (sauce runtime install)");
+    }
+    await provide(LITESVM_EXTRA, { offline: !install });
+  } catch (error) {
+    throw new SimulatorUnavailableError((error as Error).message);
+  }
   let litesvm: typeof import("litesvm");
   try {
     litesvm = await import("litesvm");
   } catch (error) {
-    throw new CliError(
+    throw new SimulatorUnavailableError(
       "simulating this cook runs it in a local copy of the accounts it names, with LiteSVM, which " +
         `does not load here (${(error as Error).message.split("\n")[0]}): it ships native ` +
         "binaries for Linux and macOS on x64 and arm64. Send the cook with `sauce run`, " +

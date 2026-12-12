@@ -12,19 +12,31 @@ import { resolveSvmAccountName } from "../src/svm/account-names.js";
 import {
   SVM_COOK_FIXED,
   SVM_COOK_UNITS,
+  SVM_CREMA_SWAP_FIXED,
   SVM_HEADROOM_TICKS,
   SVM_SWAP_COSTS,
   SVM_SWAP_FIXED,
+  SVM_SWAP_PINNED,
+  SVM_SWAP_SKIPPED,
+  SVM_SWAP_UNHELD,
+  SVM_SWAP_UNHELD_DLMM,
+  svmAllocateStops,
   svmComputeStops,
   svmPoolWalk,
   svmProgramStops,
+  svmSkipStop,
+  svmStopLimit,
   svmSwapCost,
   svmTickArray,
+  svmSwapRouterUnits,
   type SvmStopPool,
+  type SvmComputeStop,
 } from "../src/svm/compute-stops.js";
 import type { OwnedAccountLoader } from "../src/svm/venues/types.js";
 import { ORCA_WHIRLPOOL_PROGRAM_ID } from "../src/svm/venues/index.js";
-import { allIn, BYTES, LAYOUT, pool, SNAPSHOT, type Pool } from "./svm/venue-fixture.js";
+import { raydiumSqrtPriceAtTick } from "../src/svm/venues/raydium-clmm/tick-math.js";
+import { allIn, BYTES, le, LAYOUT, pool, SNAPSHOT, type Pool } from "./svm/venue-fixture.js";
+import { allocatorCase } from "./svm/allocator-fixture.js";
 
 const fromFixture = (p: Pool, priceLimit: bigint): SvmStopPool => ({
   name: p.name,
@@ -190,22 +202,26 @@ describe("the cook's builder's model of a swap at a price", () => {
         "0",
       ]);
       expect(
-        svmStopsJson({
-          stops: [
-            {
-              ...held!,
-              pool: raydium.pool,
-              label: "pool",
-              venue: "Raydium CLMM",
-              pay: "USDC",
-              buy: "WSOL",
-            },
-          ],
-          binding: [held!.name],
-          budget: ONE,
-          fixed: { units: 0, measured: false },
-          headroom: 0,
-        }).computeStops,
+        svmStopsJson(
+          {
+            stops: [
+              {
+                ...held!,
+                pool: raydium.pool,
+                label: "pool",
+                venue: "Raydium CLMM",
+                pay: "USDC",
+                buy: "WSOL",
+              },
+            ],
+            pinned: [],
+            binding: [held!.name],
+            budget: ONE,
+            fixed: { units: 0, measured: false },
+            headroom: 0,
+          },
+          { kind: "ranked" },
+        ).computeStops,
       ).toMatchObject([{ held: true, stopTick: -21264, deepTick: -21241 }]);
     });
 
@@ -232,7 +248,7 @@ describe("the cook's builder's model of a swap at a price", () => {
         ? null
         : { data: BYTES.get(at)!, owner: account.owner as Address };
     };
-    const stopsOf = async (body: string, limit = priceLimit) => {
+    const stopsOf = async (body: string, limit = priceLimit, ranked = true) => {
       const program = compileSauceProgram(
         "solana",
         "function main(amountIn: Uint256, priceLimit: Uint256, n: Uint256): Uint256 {\n" +
@@ -255,9 +271,23 @@ describe("the cook's builder's model of a swap at a price", () => {
         accounts,
         { priceLimit: limit },
         load,
+        undefined,
+        undefined,
+        undefined,
+        ranked,
       );
     };
     const cost = SVM_SWAP_COSTS[ORCA_WHIRLPOOL_PROGRAM_ID]!;
+
+    it("holds an idle Orca site to the same skip stop in the reserved plan", async () => {
+      const limit = allIn(orca, false) / 2n;
+      const ranked = (await stopsOf("got += SWAP;", limit))!;
+      const reserved = (await stopsOf("got += SWAP;", limit, false))!;
+      expect(reserved).toEqual(ranked);
+      expect(reserved.stops).toMatchObject([
+        { idle: true, skipped: true, stop: svmSkipStop(false) },
+      ]);
+    });
 
     it("charges a counted loop's swap for each run, its walk once", async () => {
       const looped = (await stopsOf("for (let i = 0; i < 2; i++) { got += SWAP; }"))!;
@@ -289,7 +319,11 @@ describe("the cook's builder's model of a swap at a price", () => {
       const [line] = svmStopLines(uncounted);
       expect(line).toMatch(/^No pool is held to a stop: the swap in Orca\.Whirlpool\.pool\(USDC/);
       expect(line).toContain("whose count the program does not write out");
-      expect(svmStopsJson(uncounted)).toEqual({ computeStops: [], noComputeStops: line });
+      expect(svmStopsJson(uncounted, { kind: "ranked" })).toEqual({
+        computeAllocation: "ranked",
+        computeStops: [],
+        noComputeStops: line,
+      });
       // A negative start is 2^256 less it to the compiler, so `-1` down to `-4` is three runs there,
       // which only the `break` cuts short: no count is read from it, and no stop worked out.
       const negative = (await stopsOf(
@@ -331,15 +365,379 @@ describe("the cook's builder's model of a swap at a price", () => {
         SVM_COOK_FIXED + 4 * SVM_SWAP_FIXED,
       ]);
       const unpaid = (await stopsOf(
-        "for (let i = 0; i < 1000; i++) { got += SWAP; if (got > 0) { break; } }",
+        "for (let i = 0; i < 5; i++) { got += SWAP; if (got > 0) { break; } }",
       ))!;
       expect([unpaid.unbounded, unpaid.stops]).toEqual([
-        { label: "Orca.Whirlpool.pool(USDC, WSOL, 4)", runs: 1000 },
+        { label: "Orca.Whirlpool.pool(USDC, WSOL, 4)", runs: 5 },
         [],
       ]);
       expect(svmStopLines(unpaid)[0]).toContain(
         "runs in a loop written to run it more times than one cook's compute units pay for",
       );
     });
+  });
+});
+
+describe("compute allocation", () => {
+  const chain = requireChain("solana");
+  const crema = pool("crema-sol-usdc");
+  const orca = pool("orca-whirlpool-sol-usdc");
+  const cremaLimit = (allIn(crema, false) * 10030n) / 10000n;
+  const orcaLimit = (allIn(orca, false) * 10030n) / 10000n;
+  const cremaPool = { ...fromFixture(crema, cremaLimit), layout: "crema" as const };
+  const orcaPool = fromFixture(orca, orcaLimit);
+  const cremaSwap =
+    "Crema.CLMM.swap(Crema.CLMM.pool(USDC, WSOL, 50), USDC, WSOL, amount, cremaLimit, 0)";
+  const orcaSwap =
+    "Orca.Whirlpool.swap(Orca.Whirlpool.pool(USDC, WSOL, 4), USDC, WSOL, amount, orcaLimit, 0)";
+  const phoenixSwap = "Phoenix.Market.swap(market, USDC, WSOL, amount, orcaLimit, 0)";
+  const dlmmSwap = "Meteora.DLMM.swap(pair, USDC, WSOL, amount, 0)";
+  const load: OwnedAccountLoader = async (at) =>
+    BYTES.has(at) ? { data: BYTES.get(at)!, owner: SNAPSHOT.get(at)!.owner as Address } : null;
+  const repeats = (swap: string, n: number): string => `got += ${swap};\n`.repeat(n);
+  const loop = (swap: string, n: number | "count"): string =>
+    `for (let i = 0; i < ${n}; i++) { got += ${swap}; }`;
+  const compile = (body: string) =>
+    compileSauceProgram(
+      "solana",
+      `
+    function main(market: Address, pair: Address, amount: Uint256, cremaLimit: Uint256, orcaLimit: Uint256, count: Uint256): Uint256 {
+      let got = 0;
+      ${body}
+      return got;
+    }`,
+    );
+  const accountsOf = async (p: ReturnType<typeof compile>) => {
+    const accounts: Record<string, string> = {};
+    for (const [name, derive] of Object.entries(p.derivedAccounts ?? {})) {
+      if (!derive.startsWith("slot:") && !derive.startsWith("mint:")) continue;
+      accounts[name] = (
+        await resolveSvmAccountName(derive, {
+          chain,
+          owner: crema.config,
+          pot: crema.config,
+          args: { market: pool("phoenix-sol-usdc").pool, pair: pool("meteora-dlmm-sol-usdc").pool },
+          load,
+        })
+      ).value;
+    }
+    return accounts;
+  };
+  const programStops = async (body: string) => {
+    const p = compile(body);
+    return svmProgramStops(p, chain, await accountsOf(p), { cremaLimit, orcaLimit }, load);
+  };
+  const sites = (pools: readonly SvmStopPool[]) =>
+    pools.map((p, i) => ({ name: `site${i}`, runs: p.runs ?? 1, pool: p }));
+  const comparison = (all: ReturnType<typeof sites>, budget: number) =>
+    svmComputeStops(
+      all.map((s) => ({ ...s.pool, name: s.name, runs: s.runs })),
+      budget,
+    );
+  const crossings = (stops: readonly SvmComputeStop[], all: ReturnType<typeof sites>) =>
+    [...stops]
+      .sort((a, b) => a.rank - b.rank)
+      .map((stop) =>
+        stop.skipped || stop.idle
+          ? -1
+          : stop.stopTick === undefined
+            ? stop.ticksToLimit
+            : svmPoolWalk(all.find((s) => s.name === stop.name)!.pool).crossed.indexOf(
+                stop.stopTick,
+              ),
+      );
+  const respectsRank = (
+    actual: readonly SvmComputeStop[],
+    baseline: readonly SvmComputeStop[],
+    all: ReturnType<typeof sites>,
+  ) => {
+    expect(actual).toHaveLength(baseline.length);
+    const a = crossings(actual, all);
+    const b = crossings(baseline, all);
+    const first = a.findIndex((v, i) => v !== b[i]);
+    if (first !== -1) expect(a[first]).toBeGreaterThan(b[first]!);
+  };
+  const checkProgramRank = (
+    plan: NonNullable<Awaited<ReturnType<typeof programStops>>>,
+    pools: readonly SvmStopPool[],
+    unheld = 0,
+  ) => {
+    const all = pools.map((pool, index) => ({
+      pool,
+      name: plan.stops[index]!.name,
+      runs: pool.runs ?? 1,
+    }));
+    const fixed = pools.reduce(
+      (sum, pool) => sum + (pool.runs ?? 1) * svmSwapRouterUnits(pool),
+      SVM_COOK_FIXED + unheld,
+    );
+    respectsRank(plan.stops, comparison(all, Math.max(0, SVM_COOK_UNITS - fixed)), all);
+  };
+
+  it("admits two Crema swaps and pins the third", async () => {
+    const p = (await programStops(repeats(cremaSwap, 3)))!;
+    checkProgramRank(p, [cremaPool, cremaPool, cremaPool]);
+    expect(p.stops.slice(0, 2).every((s) => s.share > 0)).toBe(true);
+    expect(p.stops[2]).toMatchObject({ stop: svmSkipStop(false), skipped: true });
+    expect(p.pinned).toEqual([p.stops[2]!.name]);
+    expect(p.fixed.units).toBe(SVM_COOK_FIXED + 2 * SVM_CREMA_SWAP_FIXED + SVM_SWAP_PINNED);
+    expect(p.budget).toBe(SVM_COOK_UNITS - p.fixed.units);
+    expect(p.fixed.units + p.stops.reduce((sum, s) => sum + s.share, 0)).toBeLessThanOrEqual(
+      SVM_COOK_UNITS,
+    );
+  });
+
+  it("admits the affordable subset of two Crema and two Orca swaps", () => {
+    const narrow = { ...orcaPool, priceLimit: (allIn(orca, false) * 10005n) / 10000n };
+    const all = sites([cremaPool, cremaPool, narrow, narrow]);
+    const p = svmAllocateStops(all);
+    const admitted = all.filter((s) => !p.pinned.includes(s.name));
+    expect(admitted.length).toBeGreaterThanOrEqual(3);
+    expect(p.budget).toBe(
+      SVM_COOK_UNITS -
+        SVM_COOK_FIXED -
+        admitted.reduce((n, s) => n + svmSwapRouterUnits(s.pool), 0) -
+        p.pinned.length * SVM_SWAP_PINNED,
+    );
+    const oracle = comparison(admitted, p.budget);
+    expect(oracle.every((s) => !s.skipped)).toBe(true);
+    for (const site of oracle)
+      expect(p.stops.find((s) => s.name === site.name)).toMatchObject({
+        name: site.name,
+        stop: site.stop,
+        share: site.share,
+      });
+    for (const pin of all.filter((s) => p.pinned.includes(s.name))) {
+      expect(
+        comparison(
+          [...admitted, pin],
+          p.budget - svmSwapRouterUnits(pin.pool) + SVM_SWAP_PINNED,
+        ).some((s) => s.skipped),
+      ).toBe(true);
+    }
+    const before = SVM_COOK_UNITS - SVM_COOK_FIXED - 2 * SVM_CREMA_SWAP_FIXED - 2 * SVM_SWAP_FIXED;
+    respectsRank([...p.stops], comparison(all, Math.max(0, before)), all);
+  });
+
+  it("leaves a loop of four Crema swaps unbounded and treats three as one site", async () => {
+    expect((await programStops(loop(cremaSwap, 4)))?.unbounded).toMatchObject({ runs: 4 });
+    const p = (await programStops(loop(cremaSwap, 3)))!;
+    const cost = svmSwapCost(cremaPool.program);
+    const needed =
+      SVM_COOK_FIXED +
+      3 * (SVM_CREMA_SWAP_FIXED + cost.base) +
+      cost.tick * (p.stops[0]!.ticksToLimit + SVM_HEADROOM_TICKS);
+    expect(p.unbounded).toBeUndefined();
+    expect(p.stops).toHaveLength(1);
+    checkProgramRank(p, [{ ...cremaPool, runs: 3 }]);
+    if (needed > SVM_COOK_UNITS) {
+      expect(p.stops[0]).toMatchObject({ stop: svmSkipStop(false), skipped: true });
+      expect(p.fixed.units).toBe(SVM_COOK_FIXED + 3 * SVM_SWAP_PINNED);
+    } else expect(p.stops[0]!.share).toBeGreaterThan(0);
+  });
+
+  it.each([
+    { pools: [orcaPool] },
+    { pools: [cremaPool] },
+    { pools: [orcaPool, cremaPool] },
+    { pools: [fromFixture(orca, (allIn(orca, false) * 13000n) / 10000n)] },
+  ])("matches the per-swap allocator when nothing is skipped (%#)", ({ pools }) => {
+    const all = sites(pools);
+    const units = SVM_COOK_FIXED + pools.reduce((n, p) => n + svmSwapRouterUnits(p), 0);
+    const budget = SVM_COOK_UNITS - units;
+    const stops = comparison(all, budget);
+    expect(stops.every((s) => !s.skipped)).toBe(true);
+    const allocated = svmAllocateStops(all);
+    respectsRank(allocated.stops, stops, all);
+    expect(allocated).toEqual({ stops, units, budget, pinned: [] });
+  });
+
+  it("preserves a lower-ranked baseline hold at two crossings when the higher site walks whole", () => {
+    const fixture = allocatorCase(["L", "H"]);
+    const higher = fixture.pools[0]!;
+    const lower = fixture.pools[1]!;
+    const crossed = svmPoolWalk({ ...higher, priceLimit: undefined }).crossed;
+    const cost = svmSwapCost(lower.program);
+    const higherCost = svmSwapCost(higher.program);
+    const withHeadroom = (n: number) => cost.base + cost.tick * (n + SVM_HEADROOM_TICKS);
+    const fixed = SVM_COOK_FIXED + fixture.pools.reduce((sum, p) => sum + svmSwapRouterUnits(p), 0);
+    const tuned = crossed
+      .map((tick, i) => {
+        const priceLimit = svmStopLimit(tick + 2, higher.fee, false)!;
+        const whole = higherCost.base + higherCost.tick * (i + 1 + SVM_HEADROOM_TICKS);
+        const runs = Math.floor(
+          (SVM_COOK_UNITS - fixed - whole - withHeadroom(2)) / SVM_SWAP_SKIPPED,
+        );
+        const budget = SVM_COOK_UNITS - fixed - runs * SVM_SWAP_SKIPPED;
+        return { priceLimit, whole, runs, budget };
+      })
+      .find(({ whole, runs, budget }) => runs > 0 && budget - whole < withHeadroom(3));
+    expect(tuned).toBeDefined();
+    const { priceLimit, whole, budget, runs } = tuned!;
+    const all = sites([{ ...higher, priceLimit }, lower]);
+    const baseline = comparison(all, budget);
+    const [top, held] = baseline;
+    expect([top!.rank, held!.rank]).toEqual([0, 1]);
+    expect(top!.stop).toBe(0n);
+    expect(top!.share).toBe(whole);
+    expect(held!.share).toBe(withHeadroom(2));
+    expect(held!.stopTick).toBeDefined();
+    expect(budget - whole).toBeLessThan(withHeadroom(3));
+    expect(crossings(baseline, all)).toEqual([top!.ticksToLimit, 2]);
+
+    const allocated = svmAllocateStops([...all, { name: "missing", runs }]);
+    respectsRank(allocated.stops, baseline, all);
+    expect(allocated.stops[0]!.stop).toBe(0n);
+    expect(crossings(allocated.stops, all)[1]).toBeGreaterThanOrEqual(2);
+    expect(allocated.stops.reduce((sum, stop) => sum + stop.share, 0)).toBeLessThanOrEqual(
+      allocated.budget,
+    );
+  });
+
+  it("pins an idle pool, charging its skip instead of its swap", () => {
+    const bytes = Uint8Array.from(orcaPool.pool);
+    const view = new DataView(bytes.buffer);
+    const moved = raydiumSqrtPriceAtTick(svmPoolWalk(orcaPool).limitTick + 2);
+    view.setBigUint64(65, moved & ((1n << 64n) - 1n), true);
+    view.setBigUint64(73, moved >> 64n, true);
+    const idle = { ...orcaPool, pool: bytes };
+    expect(svmPoolWalk(idle).none).toBe(true);
+    const p = svmAllocateStops(sites([idle]));
+    expect(p.stops[0]).toMatchObject({
+      idle: true,
+      skipped: true,
+      stop: svmSkipStop(false),
+      share: 0,
+    });
+    expect(p.pinned).toEqual(["site0"]);
+    expect(p.units).toBe(SVM_COOK_FIXED + SVM_SWAP_PINNED);
+    const mixed = svmAllocateStops(sites([idle, orcaPool]));
+    expect(crossings([...mixed.stops], sites([idle, orcaPool]))).toEqual([
+      svmPoolWalk(orcaPool).crossed.length,
+      -1,
+    ]);
+  });
+
+  it.each([2, 3])("charges %s Phoenix executions even when they share one slot", async (runs) => {
+    const body = runs === 2 ? repeats(phoenixSwap, runs) : loop(phoenixSwap, runs);
+    const p = (await programStops(repeats(cremaSwap, 1) + body))!;
+    expect(p.fixed.units).toBe(SVM_COOK_FIXED + SVM_CREMA_SWAP_FIXED + runs * SVM_SWAP_UNHELD);
+    expect(p.stops[0]!.share).toBeGreaterThan(0);
+  });
+
+  it("reserves DLMM's own ceiling before deciding whether Crema can trade", async () => {
+    const p = (await programStops(repeats(cremaSwap, 1) + repeats(dlmmSwap, 1)))!;
+    expect(p.fixed.units).toBe(SVM_COOK_FIXED + SVM_SWAP_PINNED + SVM_SWAP_UNHELD_DLMM);
+    expect(p.pinned).toEqual([p.stops[0]!.name]);
+  });
+
+  it("keeps unbounded loop names and no plan at all when there is no stoppable site", async () => {
+    const body = loop(phoenixSwap, "count");
+    const p = (await programStops(repeats(cremaSwap, 1) + body))!;
+    expect(p.unbounded).toEqual({
+      label: `pool ${pool("phoenix-sol-usdc").pool} (main's argument market)`,
+      runs: null,
+    });
+    expect(await programStops(body)).toBeUndefined();
+    expect(await programStops(loop(dlmmSwap, 3))).toBeUndefined();
+  });
+
+  it("reports when even the least reservation exceeds the cap", async () => {
+    const spare = SVM_COOK_UNITS - SVM_COOK_FIXED - SVM_SWAP_PINNED;
+    const n = Math.floor(spare / SVM_SWAP_UNHELD_DLMM) + 1;
+    const m = Math.floor(spare / SVM_SWAP_UNHELD) + 1;
+    for (const [body, runs] of [
+      [loop(dlmmSwap, n), n],
+      [repeats(phoenixSwap, m), 1],
+    ] as const) {
+      const p = (await programStops(repeats(cremaSwap, 1) + body))!;
+      expect(p).toMatchObject({
+        unbounded: { least: true, runs },
+        stops: [],
+        binding: [],
+        budget: 0,
+      });
+      expect(svmStopLines(p)[0]).toContain(
+        "the least each other swap costs need more compute units",
+      );
+    }
+    const control = (await programStops(repeats(cremaSwap, 1) + loop(dlmmSwap, n - 1)))!;
+    expect(control.unbounded).toBeUndefined();
+    expect(control.fixed.units).toBeLessThanOrEqual(SVM_COOK_UNITS);
+
+    const compiled = compile(repeats(orcaSwap, 1));
+    const k = Math.floor((SVM_COOK_UNITS - SVM_COOK_FIXED) / SVM_SWAP_PINNED) + 1;
+    const first = compiled.stoppable![0]!;
+    const accounts = await accountsOf(compiled);
+    const plan = (count: number) =>
+      svmProgramStops(
+        {
+          ...compiled,
+          stoppable: Array.from({ length: count }, (_, i) =>
+            i === 0 ? first : `${first}#${i + 1}`,
+          ),
+        },
+        chain,
+        accounts,
+        { orcaLimit },
+        load,
+      );
+    expect(await plan(k)).toMatchObject({
+      unbounded: { label: "Orca.Whirlpool.pool(USDC, WSOL, 4)", runs: 1, least: true },
+      stops: [],
+      binding: [],
+      budget: 0,
+    });
+    const bounded = (await plan(k - 1))!;
+    expect(bounded.unbounded).toBeUndefined();
+    expect(bounded.pinned).toHaveLength(k - 1);
+    expect(bounded.fixed.units).toBe(SVM_COOK_FIXED + (k - 1) * SVM_SWAP_PINNED);
+  });
+
+  it("reserves unheld work before making a share for Orca", async () => {
+    const p = (await programStops(repeats(orcaSwap, 1) + repeats(phoenixSwap, 1)))!;
+    checkProgramRank(p, [orcaPool], SVM_SWAP_UNHELD);
+    expect(p.fixed.units).toBe(SVM_COOK_FIXED + SVM_SWAP_FIXED + SVM_SWAP_UNHELD);
+    expect(p.budget).toBe(SVM_COOK_UNITS - p.fixed.units);
+    const [stop] = p.stops;
+    expect(stop).toMatchObject(svmComputeStops([{ ...orcaPool, name: stop!.name }], p.budget)[0]!);
+  });
+
+  it("uses the public site's name and count for the estimate and a pinned stop", () => {
+    const { name: _name, runs: _runs, ...orca } = orcaPool;
+    const input = [{ name: "s", runs: 3, pool: orca }];
+    const cost = svmSwapCost(orca.program);
+    const estimatedUnits =
+      3 * cost.base + cost.tick * (svmPoolWalk(orcaPool).crossed.length + SVM_HEADROOM_TICKS);
+    const full = svmAllocateStops(input);
+    expect(full.units).toBe(SVM_COOK_FIXED + 3 * SVM_SWAP_FIXED);
+    expect(full.stops[0]).toMatchObject({ name: "s", estimatedUnits });
+    const pinned = svmAllocateStops(input, { fixed: SVM_COOK_UNITS - 1 });
+    expect(pinned.pinned).toEqual(["s"]);
+    expect(pinned.stops[0]).toMatchObject({ name: "s", estimatedUnits, stop: svmSkipStop(false) });
+  });
+
+  it("keeps the active walk when the measured budget could revive a frozen pin", () => {
+    const wide = { ...orcaPool, priceLimit: (allIn(orca, false) * 13000n) / 10000n };
+    // A high-ranked four-run swap is too expensive in the estimate, but a measured cook could
+    // afford its whole walk if that walk were still in the plan. It must not steal the wide site's
+    // units: the measured fixed already includes its skip, not its trade.
+    const bytes = Uint8Array.from(orcaPool.pool);
+    const at = LAYOUT[orca.venue]!.liquidity;
+    const boosted = le(bytes, at, 16) * 1000n;
+    const view = new DataView(bytes.buffer);
+    view.setBigUint64(at, boosted & ((1n << 64n) - 1n), true);
+    view.setBigUint64(at + 8, boosted >> 64n, true);
+    const all = sites([{ ...orcaPool, pool: bytes, runs: 4 }, wide]);
+    const sitesWithOther = [...all, { name: "other", runs: 5 }];
+    const first = svmAllocateStops(sitesWithOther);
+    expect(first.pinned).toEqual(["site0"]);
+    const fixed = first.units - SVM_SWAP_SKIPPED;
+    const next = svmAllocateStops(sitesWithOther, { fixed, pinned: new Set(first.pinned) });
+    expect(next.pinned).toEqual(first.pinned);
+    expect(next.stops[0]).toMatchObject({ skipped: true, stop: svmSkipStop(false) });
+    expect(next.stops[1]!.share).toBeGreaterThanOrEqual(first.stops[1]!.share);
+    const onlyActive = comparison(all.slice(1), SVM_COOK_UNITS - fixed)[0]!;
+    expect(next.stops[1]).toEqual({ ...onlyActive, rank: 1 });
   });
 });

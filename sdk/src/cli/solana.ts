@@ -92,6 +92,7 @@ import {
   SVM_COOK_UNITS,
   svmProgramStops,
   svmStopValues,
+  type SvmPoolStop,
   type SvmProgramStops,
 } from "../svm/compute-stops.js";
 import type { SvmSlot } from "../svm/pool-slot.js";
@@ -161,10 +162,24 @@ import {
   svmPotsCreated,
   type InnerInstructions,
 } from "./pots.js";
-import { FIELDLESS, openFork, type ForkSnapshot } from "./svm-fork.js";
+import {
+  FIELDLESS,
+  forkSnapshot,
+  openFork,
+  SimulatorUnavailableError,
+  type ForkProgram,
+  type ForkSnapshot,
+} from "./svm-fork.js";
 import { secret } from "./signer.js";
 import { previewRefusal, requireSupported } from "./support.js";
-import { svmCookFixedUnits, svmRanOutOfUnits, svmStopLines, svmStopsJson } from "./svm-stops.js";
+import {
+  allocationLine,
+  svmCookFixedUnits,
+  svmRanOutOfUnits,
+  svmStopLines,
+  svmStopsJson,
+  type ComputeAllocation,
+} from "./svm-stops.js";
 import {
   accountsNow,
   BEFORE_READ_MS,
@@ -1971,6 +1986,8 @@ export interface SvmCookInput extends ProgramInput, SvmTarget {
    * a local copy of it, so each sees the accounts and the slot the first read.
    */
   readonly snapshot?: ForkSnapshot;
+  /** An allocation comparison may use the simulator, but may not install it. */
+  readonly simulatorInstall?: boolean;
 }
 
 /** A balance `--assume-balance` gives, on Solana: a mint and an amount of it. */
@@ -2053,6 +2070,8 @@ interface Prepared {
   readonly lookupTables: AddressesByLookupTableAddress;
   /** Each swap at a price's stop, in the payload's arguments: none for a program with none. */
   readonly stops?: SvmProgramStops;
+  readonly ranked: boolean;
+  readonly reserved: () => Promise<Prepared>;
   /** Works the stops out again, for the cook's own units measured, or given less (`scale`). */
   readonly restop: (fixed?: number, scale?: number) => Promise<Prepared>;
 }
@@ -2148,7 +2167,12 @@ async function prepare(
     load,
     found,
   );
-  const stopsFor = (fixed?: number, scale?: number): Promise<SvmProgramStops | undefined> =>
+  const stopsFor = (
+    fixed?: number,
+    scale?: number,
+    pinned?: ReadonlyMap<string, SvmPoolStop>,
+    ranked = true,
+  ): Promise<SvmProgramStops | undefined> =>
     ask(input.rpcUrl, "the pools the swaps stop in", () =>
       svmProgramStops(
         plain,
@@ -2158,6 +2182,8 @@ async function prepare(
         load,
         fixed,
         scale,
+        pinned,
+        ranked,
       ),
     );
   // The program a cook runs: the plain one where no stop binds, byte for byte; else each binding
@@ -2233,18 +2259,35 @@ async function prepare(
     given,
     derived,
     lookupTables,
+    ranked: true,
+    reserved: () => replan(stops, false),
     ...(stops === undefined ? {} : { stops }),
-    restop: async (fixed, scale) => {
-      const again = await stopsFor(fixed, scale);
-      const recompiled = held(again);
-      return {
-        ...prepared,
-        program: recompiled,
-        bytecode: svmPayload(recompiled, input.args, svmStopValues(again, recompiled)),
-        ...(again === undefined ? {} : { stops: again }),
-      };
-    },
+    restop: (fixed, scale) => replan(stops, true, fixed, scale),
   };
+
+  async function replan(
+    previous: SvmProgramStops | undefined,
+    ranked: boolean,
+    fixed?: number,
+    scale?: number,
+  ): Promise<Prepared> {
+    // The measured fixed cost already includes every prior skip. With fresh estimates,
+    // reassess cost pins; only sites that were idle at build time must stay skipped.
+    const pins = previous?.stops.filter((stop) =>
+      fixed === undefined ? stop.idle === true : stop.skipped,
+    );
+    const pinned = pins?.length ? new Map(pins.map((stop) => [stop.name, stop])) : undefined;
+    const again = await stopsFor(fixed, scale, pinned, ranked);
+    const recompiled = held(again);
+    return {
+      ...prepared,
+      ranked,
+      program: recompiled,
+      bytecode: svmPayload(recompiled, input.args, svmStopValues(again, recompiled)),
+      ...(again === undefined ? {} : { stops: again }),
+      restop: (fixed, scale) => replan(again, ranked, fixed, scale),
+    };
+  }
 
   return prepared;
 }
@@ -2507,13 +2550,105 @@ const withPotOutputNotes = (output: CommandOutput, prepared: Prepared): CommandO
 
 async function simulateSvm(input: SvmCookInput, files: CliFiles): Promise<CommandOutput> {
   const prepared = await prepare(input, files, unsignedSigner(input.owner));
-  const { output } = await withStops(prepared, (again) => simulatePrepared(again, input));
+  const { output } = await withStops(prepared, input);
 
   return withPotOutputNotes(output, prepared);
 }
 
 /** The share of their units the venues are given, round by round, in a cook that runs out. */
 const TIGHTENED = [0.6, 0.3] as const;
+
+const RANKED = { kind: "ranked" } as const;
+const RESERVED = { kind: "reserved" } as const;
+const BOTH_REVERTED =
+  "compute stops: the per-swap reservation failed the program's own check in simulation too";
+const EITHER_PLAN =
+  "the cook reverts in simulation with either plan, for example a Pot not funded yet";
+
+const logsOf = (out: CommandOutput): string[] =>
+  Array.isArray(out.json.logs) ? (out.json.logs as string[]) : [];
+const ranOut = (out: CommandOutput): boolean =>
+  out.json.ok === false && svmRanOutOfUnits(logsOf(out));
+
+function sameStops(a: SvmProgramStops | undefined, b: SvmProgramStops | undefined): boolean {
+  return (
+    a !== undefined &&
+    b !== undefined &&
+    a.unbounded === undefined &&
+    b.unbounded === undefined &&
+    a.stops.length === b.stops.length &&
+    a.stops.every((stop, i) => stop.name === b.stops[i]!.name && stop.stop === b.stops[i]!.stop)
+  );
+}
+
+function simulatorUnavailable(error: unknown): ComputeAllocation {
+  if (!(error instanceof SimulatorUnavailableError)) throw error;
+  return {
+    kind: "unchecked",
+    reason: `the local simulator is not available: ${error.message.split("\n")[0]}`,
+  };
+}
+
+interface RehearsalPrograms {
+  readonly engine: ForkProgram;
+  readonly kitchen: ForkProgram;
+}
+
+/** A command's simulations share setup facts without changing how the fork reads its accounts. */
+function cookSimulator(input: SvmCookInput) {
+  let potExists: Promise<boolean> | undefined;
+  let programs: Promise<RehearsalPrograms> | undefined;
+  const hasPot = (prepared: Prepared) =>
+    (potExists ??=
+      prepared.via === "engine"
+        ? Promise.resolve(true)
+        : exists(prepared.rpc, input.rpcUrl, prepared.pot, "the Pot"));
+  return {
+    hasPot,
+    simulate: (
+      prepared: Prepared,
+      options: Pick<SvmCookInput, "snapshot" | "simulatorInstall"> = {},
+    ) =>
+      simulatePrepared(
+        prepared,
+        { ...input, ...options },
+        () => hasPot(prepared),
+        () => (programs ??= rehearsalPrograms(prepared, input)),
+      ),
+  };
+}
+
+interface CheckedAllocation {
+  readonly prepared: Prepared;
+  readonly output: CommandOutput;
+  readonly allocation: ComputeAllocation;
+  readonly bothReverted?: true;
+}
+
+/**
+ * Recheck both plans in copies of one account snapshot with the same setup facts. The first plan
+ * fills the fork snapshot (which also remembers absent accounts); stops change no account slots.
+ */
+async function compareAllocations(
+  ranked: Prepared,
+  reserved: Prepared,
+  first: CommandOutput,
+  simulate: ReturnType<typeof cookSimulator>["simulate"],
+  snapshot: ForkSnapshot = forkSnapshot(),
+): Promise<CheckedAllocation> {
+  const options = { snapshot, simulatorInstall: false };
+  try {
+    const checked = await simulate(ranked, options);
+    if (checked.json.ok !== false || ranOut(checked)) {
+      return { prepared: ranked, output: checked, allocation: RANKED };
+    }
+    const again = await simulate(reserved, options);
+    if (again.json.ok !== false) return { prepared: reserved, output: again, allocation: RESERVED };
+    return { prepared: ranked, output: checked, allocation: RANKED, bothReverted: true };
+  } catch (error) {
+    return { prepared: ranked, output: first, allocation: simulatorUnavailable(error) };
+  }
+}
 
 /**
  * Simulates the cook with its swaps' stops (`prepared.stops`), and, where it runs out of compute
@@ -2522,16 +2657,31 @@ const TIGHTENED = [0.6, 0.3] as const;
  * rest of the cook's own units as the simulation measured them, kept where the cook succeeds again.
  * What the stops held is added to the result.
  */
-async function withStops(
-  first: Prepared,
-  simulate: (prepared: Prepared) => Promise<CommandOutput>,
-): Promise<{ readonly output: CommandOutput; readonly prepared: Prepared }> {
+async function withStops(first: Prepared, input: SvmCookInput): Promise<CheckedAllocation> {
+  const { simulate } = cookSimulator(input);
   let prepared = first;
   let output = await simulate(prepared);
-  const logsOf = (out: CommandOutput): string[] =>
-    Array.isArray(out.json.logs) ? (out.json.logs as string[]) : [];
-  const ranOut = (out: CommandOutput): boolean =>
-    out.json.ok === false && svmRanOutOfUnits(logsOf(out));
+  let allocation: ComputeAllocation = RANKED;
+  let bothReverted: true | undefined;
+  if (
+    prepared.ranked &&
+    prepared.stops !== undefined &&
+    prepared.stops.unbounded === undefined &&
+    output.json.ok === false &&
+    !ranOut(output)
+  ) {
+    const reserved = await prepared.reserved();
+    if (!sameStops(prepared.stops, reserved.stops)) {
+      const checked = await compareAllocations(
+        prepared,
+        reserved,
+        output,
+        simulate,
+        input.snapshot,
+      );
+      ({ prepared, output, allocation, bothReverted } = checked);
+    }
+  }
   const holds = (stops: SvmProgramStops | undefined): boolean =>
     stops !== undefined && stops.binding.length > 0;
   // A cook that succeeds with a pool held: the cook's own units, measured, are what the venues are
@@ -2566,7 +2716,7 @@ async function withStops(
     output = await simulate(prepared);
   }
   const stops = prepared.stops;
-  if (stops === undefined) return { output, prepared };
+  if (stops === undefined) return { output, prepared, allocation };
   // With no stop to work out again, a cook that runs out is the simulation's own failure.
   const refused = stops.unbounded === undefined && ranOut(output);
   const refusal = refused
@@ -2576,15 +2726,19 @@ async function withStops(
           "pools, or a tighter priceLimit, and simulate again",
       ]
     : [];
+  const check = bothReverted ? BOTH_REVERTED : allocationLine(allocation);
 
   return {
     prepared,
+    allocation,
+    ...(bothReverted === undefined ? {} : { bothReverted }),
     output: {
       ...output,
       text: [...refusal, ...svmStopLines(stops), output.text].join("\n"),
+      ...(check === undefined ? {} : { notes: [check, ...(output.notes ?? [])] }),
       json: {
         ...output.json,
-        ...svmStopsJson(stops),
+        ...svmStopsJson(stops, allocation),
         ...(refused ? { computeRefused: refusal[0] } : {}),
       },
       ...(refused ? { exitCode: 1 } : {}),
@@ -2593,16 +2747,21 @@ async function withStops(
 }
 
 /** `sauce simulate`'s one simulation of a prepared cook. */
-async function simulatePrepared(prepared: Prepared, input: SvmCookInput): Promise<CommandOutput> {
-  const direct = prepared.via === "engine";
+async function simulatePrepared(
+  prepared: Prepared,
+  input: SvmCookInput,
+  hasPot: () => Promise<boolean>,
+  loadPrograms: () => Promise<RehearsalPrograms>,
+): Promise<CommandOutput> {
   // The size first: it is the program's own, whatever the cluster holds.
+  const direct = prepared.via === "engine";
   const alone = await fits(prepared);
   // Too large for one transaction: no cluster can stage it without sending, so a local copy does;
   // and a balance to assume, which a cluster's simulation takes no override for; and a snapshot
   // shared with other rehearsals, which a cluster, moving on between them, cannot hold.
   if (!alone.fits || (input.assume ?? []).length > 0 || input.snapshot !== undefined)
-    return stagedRehearsal(prepared, input, alone.fits);
-  const created = direct || (await exists(prepared.rpc, input.rpcUrl, prepared.pot, "the Pot"));
+    return stagedRehearsal(prepared, input, alone.fits, await hasPot(), loadPrograms);
+  const created = await hasPot();
   const prepends = created ? [] : [createPotInstruction(input, prepared.pot)];
   let built = alone.transaction;
   if (!created) {
@@ -2740,6 +2899,31 @@ async function simulatePrepared(prepared: Prepared, input: SvmCookInput): Promis
   };
 }
 
+/** The released programs on the cluster, selected once for a command's local comparisons. */
+async function rehearsalPrograms(
+  prepared: Prepared,
+  input: SvmCookInput,
+): Promise<RehearsalPrograms> {
+  const cluster = clusterOf(await genesisOf(prepared.rpc, input.rpcUrl));
+  const build =
+    cluster === "devnet" || cluster === "testnet"
+      ? "devnet"
+      : cluster === MAINNET_CLUSTER
+        ? "mainnet"
+        : undefined;
+  const read = programReader(prepared.rpc, input.rpcUrl);
+  return {
+    engine: {
+      id: prepared.engine,
+      code: await releasedProgramCode(read, prepared.engine, build, input.chain.slug),
+    },
+    kitchen: {
+      id: kitchen(),
+      code: await releasedProgramCode(read, kitchen(), build, input.chain.slug),
+    },
+  };
+}
+
 /**
  * `sauce simulate` of a cook too large for one transaction: in a local copy of every account it
  * names (`svm-fork.ts`), the program staged into a code buffer as `sauce run` stages it, the Pot
@@ -2750,7 +2934,9 @@ async function simulatePrepared(prepared: Prepared, input: SvmCookInput): Promis
 async function stagedRehearsal(
   prepared: Prepared,
   input: SvmCookInput,
-  fitsOne = false,
+  fitsOne: boolean,
+  created: boolean,
+  loadPrograms: () => Promise<RehearsalPrograms>,
 ): Promise<CommandOutput> {
   const owner = input.owner;
   const direct = prepared.via === "engine";
@@ -2813,32 +2999,7 @@ async function stagedRehearsal(
         maxExecutionFee: prepared.fee,
         tail,
       });
-  const created = direct || (await exists(prepared.rpc, input.rpcUrl, prepared.pot, "the Pot"));
-  const cluster = clusterOf(await genesisOf(prepared.rpc, input.rpcUrl));
-  // The build the cluster's kind runs: devnet and testnet the devnet build, mainnet-beta the
-  // mainnet build, each held exactly (a cluster running the other is refused). A cluster that
-  // names none of them — a local validator or test bank — runs whichever of the release's builds
-  // it was given, and the copy runs that one: never code other than the cluster's.
-  const build =
-    cluster === "devnet" || cluster === "testnet"
-      ? "devnet"
-      : cluster === MAINNET_CLUSTER
-        ? "mainnet"
-        : undefined;
-  // The copy runs the code its cluster is shown to run: the package's release for the installed
-  // engine and the Kitchen, the cluster's own bytes for an earlier release's engine (held to that
-  // release's digest), and nothing else: a cook is never rehearsed on another engine's code.
-  const read = programReader(prepared.rpc, input.rpcUrl);
-  const programs = {
-    engine: {
-      id: prepared.engine,
-      code: await releasedProgramCode(read, prepared.engine, build, input.chain.slug),
-    },
-    kitchen: {
-      id: kitchen(),
-      code: await releasedProgramCode(read, kitchen(), build, input.chain.slug),
-    },
-  };
+  const programs = await loadPrograms();
   const fork = await openFork(
     prepared.rpc,
     (what, request) => ask(input.rpcUrl, what, request),
@@ -2850,6 +3011,7 @@ async function stagedRehearsal(
     ],
     programs,
     input.snapshot,
+    { install: input.simulatorInstall !== false },
   );
   // The owner signs and pays every transaction of the rehearsal: an account a program owns, or one
   // holding data, cannot pay a fee, so it is refused here, by name, before anything runs.
@@ -3169,6 +3331,43 @@ async function planOf(prepared: Prepared, input: SvmCookInput): Promise<SvmPlan>
   });
 }
 
+/** Test differing estimates only where the planned cook can already be simulated as it will run. */
+async function checkTxAllocation(
+  prepared: Prepared,
+  input: SvmCookInput,
+  signer: TransactionSigner,
+): Promise<{ prepared: Prepared; allocation: ComputeAllocation }> {
+  const unchecked = (reason: string) => ({
+    prepared,
+    allocation: { kind: "unchecked", reason } as const,
+  });
+  if (prepared.stops === undefined || prepared.stops.unbounded !== undefined)
+    return { prepared, allocation: RANKED };
+  const reserved = await prepared.reserved();
+  if (sameStops(prepared.stops, reserved.stops)) return { prepared, allocation: RANKED };
+  const { hasPot, simulate } = cookSimulator(input);
+  if (!(await hasPot(prepared))) {
+    return unchecked("the Pot is not created yet, so the cook cannot be simulated as it will run");
+  }
+  const setup = await svmTokenAccountsToCreate(
+    prepared.rpc,
+    input.rpcUrl,
+    prepared.given.named,
+    signer,
+  );
+  if (setup.accounts.length !== 0)
+    return unchecked("token accounts the cook needs are created first");
+  let output: CommandOutput;
+  try {
+    output = await simulate(prepared, { simulatorInstall: false });
+  } catch (error) {
+    return { prepared, allocation: simulatorUnavailable(error) };
+  }
+  if (output.json.ok !== false || ranOut(output)) return { prepared, allocation: RANKED };
+  const checked = await compareAllocations(prepared, reserved, output, simulate, input.snapshot);
+  return checked.bothReverted ? unchecked(EITHER_PLAN) : checked;
+}
+
 /**
  * `sauce tx` on Solana: the cook as an unsigned, serialized transaction for a wallet — or, where it
  * needs more than one transaction (a program staged in a code buffer, a lookup table, a Pot or a
@@ -3178,7 +3377,11 @@ async function planOf(prepared: Prepared, input: SvmCookInput): Promise<SvmPlan>
 export async function svmTxCommand(input: SvmCookInput, files: CliFiles): Promise<CommandOutput> {
   requireSupported("building the cook transaction", [input.chain]);
   const signer = unsignedSigner(input.owner);
-  const prepared = await prepare(input, files, signer);
+  const { prepared, allocation } = await checkTxAllocation(
+    await prepare(input, files, signer),
+    input,
+    signer,
+  );
   const direct = prepared.via === "engine";
   const plan = await planOf(prepared, input);
   await requireReleased(prepared.rpc, input.rpcUrl, input.chain, planPrograms(plan), [
@@ -3213,7 +3416,7 @@ export async function svmTxCommand(input: SvmCookInput, files: CliFiles): Promis
       : { expiresAtBlockHeight: built.lastValidBlockHeight.toString() }),
     ...(step.fails === undefined ? {} : { fails: step.fails.reason, logs: step.fails.logs }),
     ...(step.wait === undefined ? {} : { wait: step.wait }),
-    ...(prepared.stops === undefined ? {} : svmStopsJson(prepared.stops)),
+    ...(prepared.stops === undefined ? {} : svmStopsJson(prepared.stops, allocation)),
     cursor,
   };
   // What the step shows of the Pot, which its transactions are built on: the plan's first read of it
@@ -3239,6 +3442,7 @@ export async function svmTxCommand(input: SvmCookInput, files: CliFiles): Promis
               : step.lamportsOnly === true
                 ? "Fund its accounts with what the program spends."
                 : "It is created. Fund its accounts with what the program spends.");
+  const check = allocationLine(allocation);
 
   return {
     text: JSON.stringify(json, null, 2),
@@ -3252,9 +3456,10 @@ export async function svmTxCommand(input: SvmCookInput, files: CliFiles): Promis
         : prepared.stops.unbounded !== undefined
           ? svmStopLines(prepared.stops)
           : [
+              ...(check === undefined ? [] : [check]),
               ...svmStopLines(prepared.stops),
-              "The cook here is built with each pool's stop from the cost table, with no " +
-                "simulation: an estimate. `sauce simulate` works the stops out again against the " +
+              "The cook here is built with each pool's stop from the cost table: an estimate. " +
+                "`sauce simulate` works the stops out again against the " +
                 "units its simulation measures, so the cook it reports can differ from this one " +
                 "(`sauce run` sends the cook it simulated). A stop is fixed now, from the pools' " +
                 "prices now; a held pool whose price moves further than its headroom before the " +
@@ -3499,9 +3704,19 @@ export async function svmRunCommand(input: SvmRunInput, files: CliFiles): Promis
     // The swaps' stops, checked in a simulation before anything is sent, and tightened where the cook
     // would run out of compute units; one it still runs out with is refused here.
     const stopNotes: string[] = [];
+    let allocation: ComputeAllocation = RANKED;
     if (prepared.stops !== undefined && prepared.stops.unbounded === undefined) {
       try {
-        const checked = await withStops(prepared, (again) => simulatePrepared(again, input));
+        const checked = await withStops(prepared, input);
+        allocation = checked.allocation;
+        if (
+          checked.output.json.ok === false &&
+          (allocation.kind === "unchecked" || checked.bothReverted)
+        ) {
+          return withPotOutputNotes(revertedFirst(checked.output), prepared);
+        }
+        const check = allocationLine(allocation);
+        if (check !== undefined) stopNotes.push(check);
         const logs = Array.isArray(checked.output.json.logs)
           ? (checked.output.json.logs as string[])
           : [];
@@ -3510,8 +3725,7 @@ export async function svmRunCommand(input: SvmRunInput, files: CliFiles): Promis
         }
         prepared = checked.prepared;
       } catch (error) {
-        if (error instanceof CliError && /runs out of compute units/.test(error.message))
-          throw error;
+        if (!(error instanceof SimulatorUnavailableError)) throw error;
         stopNotes.push(
           `the stops could not be checked in a simulation first (${(error as Error).message.split("\n")[0]}): ` +
             "they are the cost table's, and the cook is simulated on the cluster before it is sent",
@@ -3741,7 +3955,7 @@ export async function svmRunCommand(input: SvmRunInput, files: CliFiles): Promis
             ],
           }),
       json: {
-        ...(prepared.stops === undefined ? {} : svmStopsJson(prepared.stops)),
+        ...(prepared.stops === undefined ? {} : svmStopsJson(prepared.stops, allocation)),
         chain: input.chain.slug,
         via: prepared.via,
         owner: input.owner,
