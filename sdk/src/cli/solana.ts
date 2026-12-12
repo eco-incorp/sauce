@@ -2271,9 +2271,12 @@ async function prepare(
     fixed?: number,
     scale?: number,
   ): Promise<Prepared> {
-    const pinned = previous?.pinned.length
-      ? new Map(previous.stops.filter((stop) => stop.skipped).map((stop) => [stop.name, stop]))
-      : undefined;
+    // The measured fixed cost already includes every prior skip. With fresh estimates,
+    // reassess cost pins; only sites that were idle at build time must stay skipped.
+    const pins = previous?.stops.filter((stop) =>
+      fixed === undefined ? stop.idle === true : stop.skipped,
+    );
+    const pinned = pins?.length ? new Map(pins.map((stop) => [stop.name, stop])) : undefined;
     const again = await stopsFor(fixed, scale, pinned, ranked);
     const recompiled = held(again);
     return {

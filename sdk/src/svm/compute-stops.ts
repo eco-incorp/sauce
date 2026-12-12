@@ -770,17 +770,7 @@ function allocate(
   const trading = order.filter(({ pool, walk }) => walk.none !== true && !pinned?.has(pool.name));
   const delta = ({ pool }: StopWalk): number =>
     (pool.runs ?? 1) * (svmSwapRouterUnits(pool) - SVM_SWAP_PINNED);
-  // Fallback still tests the per-swap budget, not a second round of ranked refunds. Charge
-  // its trading-path estimate even for a site pinned for cost, but not for a build-time idle pin.
-  const prior = previousPins(pinned);
-  const reserved =
-    fixed ??
-    (ranked ? trading : order).reduce((units, entry) => {
-      const pin = prior?.get(entry.pool.name);
-      return pin?.idle === true || (pin === undefined && entry.walk.none === true)
-        ? units
-        : units + delta(entry);
-    }, least);
+  const reserved = fixed ?? trading.reduce((units, entry) => units + delta(entry), least);
   const reservedBudget = cookBudget(reserved, scale);
   const baseline = handOut(trading, reservedBudget);
   if (!ranked) return allocation(walks, order, baseline, reserved, reservedBudget);

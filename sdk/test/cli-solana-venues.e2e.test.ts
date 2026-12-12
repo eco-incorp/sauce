@@ -28,8 +28,14 @@ import type { Address, KeyPairSigner } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token";
 import { Rent } from "litesvm";
 
-import { SVM_COOK_UNITS, svmSkipStop, svmTickAtSqrtPrice } from "../src/svm/compute-stops.js";
+import {
+  SVM_COOK_UNITS,
+  svmPoolWalk,
+  svmSkipStop,
+  svmTickAtSqrtPrice,
+} from "../src/svm/compute-stops.js";
 import { v12SvmEngineProgramId, v12SvmKitchenProgramId } from "../src/deployments/index.js";
+import { raydiumSqrtPriceAtTick } from "../src/svm/venues/raydium-clmm/tick-math.js";
 import {
   buildSetExecutionFeeInstruction,
   deriveProgramDataPda,
@@ -930,6 +936,95 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
     } finally {
       globalThis.fetch = fetchMarket;
       shim.staleRead(idle.pool, undefined);
+    }
+  }, 120_000);
+
+  it("lets the reserved plan trade a site initially pinned only for cost", async () => {
+    restoreVenues(harness.svm);
+    const fixture = allocatorCase(["H", "H", "H"]);
+    const initial = fixture.pools[0]!;
+    const poolKey = fixture.keys.H;
+    const limit = fixture.limits.H;
+    const initialWalk = svmPoolWalk(initial);
+    expect(initialWalk.crossed).toHaveLength(20);
+    const tick = initialWalk.crossed.at(-2)! - 1;
+    const moved = raydiumSqrtPriceAtTick(tick);
+    const movedPool = Uint8Array.from(initial.pool);
+    const view = new DataView(movedPool.buffer);
+    view.setBigUint64(253, BigInt.asUintN(64, moved), true);
+    view.setBigUint64(261, moved >> 64n, true);
+    view.setInt32(269, tick, true);
+    expect(svmPoolWalk({ ...initial, pool: movedPool }).crossed).toHaveLength(2);
+
+    const file = program(
+      "reopen-cost-pin",
+      `function main(pool: Address, limit: Uint256): Uint256 {
+      const first = Raydium.CLMM.swap(pool, USDC, WSOL, 1000000, limit, 0);
+      const second = Raydium.CLMM.swap(pool, USDC, WSOL, 1000000, limit, 0);
+      const third = Raydium.CLMM.swap(pool, USDC, WSOL, 1000000, limit, 0);
+      const bought = first + second + third;
+      require(bought >= 20000000, "the cost-pinned leg is needed");
+      return bought;
+    }`,
+    );
+    const args = ["--args", poolKey, limit.toString()];
+    const initialPlan = json(
+      await sauce(
+        "tx",
+        file,
+        "--chain",
+        "solana",
+        "--rpc-url",
+        SOLANA_URL,
+        "--owner",
+        randomAddress(),
+        ...args,
+      ),
+    );
+    const initiallySkipped = (
+      initialPlan.computeStops as { idle?: boolean; skipped: boolean }[]
+    ).filter((stop) => stop.skipped);
+    expect(initiallySkipped).toHaveLength(1);
+    expect(initiallySkipped[0]!.idle).not.toBe(true);
+
+    if (!harness.svm.getAccount(pot).exists) {
+      const init = program("cost-pin-init", "function main(): Uint256 { return 0; }");
+      expect(json(await run(init))).toMatchObject({ cook: { status: "success" } });
+    }
+    setTokenAccount(harness, potWsol, WSOL, pot, 0n);
+    setTokenAccount(harness, potUsdc, USDC, pot, 3_000_000n);
+    const fetchMarket = globalThis.fetch;
+    let replanned = false;
+    let recovered = false;
+    globalThis.fetch = (input, init) => {
+      const req = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      if (req?.method === "getMultipleAccounts" && req.params[0].includes(poolKey)) {
+        if (!recovered && req.params[0].includes(pot)) {
+          recovered = true;
+          restoreVenues(harness.svm, {
+            address: poolKey,
+            offset: 253,
+            bytes: Array.from(movedPool.subarray(253, 273)),
+          });
+        } else if (recovered && !req.params[0].includes(pot)) {
+          replanned = true;
+        }
+      }
+      return fetchMarket(input, init);
+    };
+    try {
+      const simulated = await simulate(file, ...args);
+      expect(replanned).toBe(true);
+      const result = json(simulated);
+      expect(result).toMatchObject({
+        computeAllocation: "reserved",
+        computeStops: [{ skipped: false }, { skipped: false }, { skipped: false }],
+      });
+      expect(simulated.stderr).toContain("used the per-swap reservation instead");
+      expect(BigInt(result.returned as string)).toBeGreaterThanOrEqual(20_000_000n);
+    } finally {
+      globalThis.fetch = fetchMarket;
+      restoreVenues(harness.svm);
     }
   }, 120_000);
 
