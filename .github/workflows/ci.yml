@@ -19,6 +19,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  merge_group:
   # Callable, so publish.yml can gate on these exact steps instead of copying them. A copy would
   # drift, and a gate that has drifted is the thing being fixed here.
   workflow_call:

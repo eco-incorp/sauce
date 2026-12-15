@@ -2,14 +2,21 @@ name: Conventional Commits
 
 on:
   pull_request:
+  # A merge queue entry reports this required check too. Its commits are the pull request's, already checked on the
+  # pull request; merge_group carries no pull_request payload for the action to read, so that run only reports.
+  merge_group:
 
 jobs:
   conventional-commits:
     name: Conventional Commits
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: webiny/action-conventional-commits@v1.3.1
+      - if: github.event_name == 'merge_group'
+        run: echo "Commits were checked on the pull request; nothing to check on a merge queue entry."
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+      - if: github.event_name == 'pull_request'
+        uses: webiny/action-conventional-commits@v1.3.1
         with:
           # WITHOUT this the gate cannot fail. The repo is private, so the action's unauthenticated
           # fetch of `commits_url` 404s and it swallows the error — its own log said
