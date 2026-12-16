@@ -19,15 +19,14 @@ jobs:
         run: echo "Commits were checked on the pull request; nothing to check on a merge queue entry."
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - if: github.event_name == 'pull_request'
         uses: webiny/action-conventional-commits@v1.3.1
         with:
-          # WITHOUT this the gate cannot fail. The repo is private, so the action's unauthenticated
-          # fetch of `commits_url` 404s and it swallows the error — its own log said
-          # "No commits to check, skipping..." while reporting green, having validated ZERO commits.
+          # Authenticate the commits API request explicitly: the action can mistake a
+          # failed fetch for an empty commit list and skip validation.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Pinned, because the default list this action resolves includes `wip` — so `wip: ...`
-          # would pass a gate whose whole point is that it does not. `merge` is KEPT: this repo
-          # merges PRs rather than squashing, so a contributor who merges `main` into their branch
-          # carries a "Merge branch ..." commit that is not theirs to reword.
+          # Exclude `wip` from the defaults. Even with squash merges, PR branches
+          # can contain merge commits from pulling in main.
           allowed-commit-types: "feat,fix,docs,style,refactor,perf,test,build,ci,chore,revert,merge"
