@@ -567,7 +567,7 @@ describeSwitched(
       expect(shared.run.stderr).toContain("is a Shared Pot whose Router");
     }, 180_000);
 
-    it("a Pot minted after the switch names engine 1.5.0, with no such note", async () => {
+    it("a Pot minted after the switch names the installed engine, with no such note", async () => {
       for (const pot of [local.fixedPot!, local.sharedPot!]) {
         const { engine, run } = await txOn(pot);
         expect(engine).toBe(E2);

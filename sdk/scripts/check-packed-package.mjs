@@ -247,7 +247,7 @@ try {
   }
   assert.deepEqual(
     readdirSync(join(installedRoot, "sdk/dist/artifacts/releases")).sort(),
-    ["2.6.3", "2.6.4"],
+    [...new Set(["2.6.3", folder])].sort(),
     "the raw assets ship in the installed row's folder and in SDK 1.1.0's, and nowhere else",
   );
   execFileSync(
@@ -896,7 +896,7 @@ try {
   assert.equal(compiled.engine.release, "v12-evm");
   assert.equal(
     compiled.engine.version,
-    "1.5.0",
+    "1.5.2",
     "compile names the release this package is for, with no flag asking for it",
   );
   const pot = JSON.parse(sauce("pot", "--owner", owner, "--chain", "base", "--offline"));

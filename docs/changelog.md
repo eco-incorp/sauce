@@ -67,6 +67,7 @@ Each SDK release and the five releases it pins:
 
 | SDK     | Compiler | v12-evm | kitchen-evm | v12-svm | kitchen-svm |
 | ------- | -------- | ------- | ----------- | ------- | ----------- |
+| Unreleased | 2.6.5 | 1.5.2   | 1.5.2       | 1.4.1   | 1.1.0       |
 | 1.2.1   | 2.6.4    | 1.5.0   | 1.5.0       | 1.4.1   | 1.1.0       |
 | 1.2.0   | 2.6.4    | 1.5.0   | 1.5.0       | 1.4.1   | 1.1.0       |
 | 1.1.0   | 2.6.3    | 1.4.0   | 1.4.0       | 1.4.1   | 1.1.0       |
@@ -113,6 +114,14 @@ close an entry, under **Also breaking**.
 Up to 0.99.6, a program compiled through the SDK could not carry type annotations (see 0.99.7).
 The examples for those releases that use annotations compile with the compiler the release ships,
 which the SDK exports as `@eco-incorp/sauce/compiler`.
+
+## Unreleased
+
+- Compiler 2.6.5 rejects empty ABI tuple shapes at compile time.
+- Engine 1.5.2 validates `TRY` return boundaries and uses CREATE3 provenance authentication.
+- Kitchen 1.5.2 keeps Pot addresses and `setRouter(address)`. On new dynamic Pots, the setter only
+  accepts the Kitchen's current Router. Older fixed-Router and Shared Pots keep their release's engine.
+- Deploy the 1.5.2 EVM stack before publishing this SDK. Solana pins are unchanged.
 
 ## SDK 1.2.1 — 2026-12-11
 

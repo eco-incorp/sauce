@@ -2,7 +2,7 @@
   "about": "The Sauce deployment, the same on every chain: one address per contract on every EVM chain, and one id per program on every Solana cluster. An address is where the contract is deployed, not proof that it is there: before relying on one, confirm it has code on the chain (eth_getCode returns more than 0x; on Solana, getAccountInfo returns an executable account).",
   "evm": {
     "engine": {
-      "address": "0x8c3DF550295f0F9975C5F0f3B017fF9982456c4a",
+      "address": "0x5385bC9c683bF4773a3353F099Cf9c6fa30067a6",
       "about": "The engine, the interpreter that runs a program. A cook is the Pot's cook(engine, program), sent by the Pot's owner."
     },
     "kitchen": {
@@ -10,11 +10,11 @@
       "about": "The Kitchen: deployPot(owner, salt) creates a Pot, and executionFee() is the fee every cook pays, in the chain's native coin."
     },
     "kitchenImplementation": {
-      "address": "0x961Bb7e8C5304961e0E5F92B2BB3cdbE6e936a3c",
+      "address": "0x1B896d581BC1F55A9B2e525bC1c45449efB06DD3",
       "about": "The implementation behind the Kitchen, an upgradeable proxy. Call the Kitchen, never this."
     },
     "router": {
-      "address": "0xBbBaB15200b9031fB7Fd31811Cb62b6F83DF24e6",
+      "address": "0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2",
       "about": "The Router a new Pot starts on, and the one a fixed-Router or Shared Pot minted now is fixed to. The swaps a pool calls back for (Uniswap V3 and V4, Maverick V2, HyperSwap V3) run through the Pot's Router."
     },
     "quoteRouter": {
@@ -25,12 +25,16 @@
       "address": "CREATE(CREATE2(kitchen, gateSalt, potProxyInitCodeHash), 1)",
       "gateSalt": "keccak256(abi.encode(owner, salt)), with true after the salt for a fixed Router or a Shared Pot",
       "potProxyInitCodeHash": "0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f",
-      "potProfileHash": "0x1ca6981b8c987e444f750b8c3c7224aee18696dfb2ceea3bbee2c086edbc9167",
-      "fixedRouter": "0xBbBaB15200b9031fB7Fd31811Cb62b6F83DF24e6",
-      "initCodeHash": "0x127f4d767a3585b9d2bb1a4d6ef3b46289cfa0452ac8323baf91fc8ffbcb03dc",
+      "potProfileHash": "0xe3345ce578fbd14d4d70a82c1a29cd88d3091e0e8104e9b586d8ffd4318ed08b",
+      "fixedRouter": "0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2",
+      "initCodeHash": "0xc598af5a7e9690acef0ece61cf93e07735ab03ce9c03a7a682e7b0f1d4d295c0",
       "about": "Where the Kitchen deploys the Pot of an owner under a 32-byte salt, zero unless another is chosen. initCodeHash is what the Kitchen's potInitCodeHash() reports: keccak256 of the Pot's creation code. No Pot's address is CREATE2 under it: address says how a Pot is placed. A Pot keeps its address when a release changes the Router or the engine. A Pot the Kitchen placed by CREATE2 just before it moved to CREATE3 keeps its release's engine, and so does a fixed-Router or Shared Pot minted while the Kitchen handed out an earlier Router (earlierEngines). A fixed-Router or Shared Pot minted on the Router above cooks on the engine above, and so does every dynamic Pot placed by CREATE3, of any age."
     },
     "earlierEngines": [
+      {
+        "address": "0x8c3DF550295f0F9975C5F0f3B017fF9982456c4a",
+        "about": "Fixed-Router and Shared Pots minted while the Kitchen handed out the Router 0xBbBaB15200b9031fB7Fd31811Cb62b6F83DF24e6, which only this engine runs"
+      },
       {
         "address": "0x983C102aa6321187877530723dDF6921AB4861a6",
         "about": "Fixed-Router and Shared Pots minted while the Kitchen handed out the Router 0xcc5e707d3c063Faae1e0dAf2C6CBc2Fd076AE759, which only this engine runs"
