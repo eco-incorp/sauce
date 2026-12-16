@@ -27,14 +27,11 @@ runs:
       shell: bash
       run: pnpm install --frozen-lockfile
 
-    # Two kinds of run take the same artifacts from the public @eco-incorp/sauce package releases.json
-    # names for the installed compiler, held to the same digests (SAUCE_ARTIFACT_SOURCE=npm; see
-    # sync-engine-artifacts.mjs): a fork's pull request, so code from outside never runs where the
-    # private packages are read, and a workflow in a fork's own repository, whose GITHUB_TOKEN exists
-    # but carries no grant. Exported job-wide, because the build step's sync must read the same source
-    # as this one. Everything else stays on the private packages and fails, never falls back.
-    - name: Take the engine artifacts from the public package (forks)
-      if: github.event.pull_request.head.repo.fork == true || github.repository_owner != 'eco-incorp'
+    # Queue groups can include fork changes without a per-PR fork flag. Treat every
+    # group as public, including mixed and unknown groups. checks.yml also withholds
+    # packages: read. Export job-wide so the build repeats the same digest-pinned sync.
+    - name: Take the engine artifacts from the public package (forks and merge groups)
+      if: github.event_name == 'merge_group' || github.event.pull_request.head.repo.fork == true || github.repository_owner != 'eco-incorp'
       shell: bash
       run: echo "SAUCE_ARTIFACT_SOURCE=npm" >> "$GITHUB_ENV"
 
@@ -50,7 +47,7 @@ runs:
     # cache, checks each against its digest, and prints `NAME=<path>` lines; the grep hands every
     # one to $GITHUB_ENV. It is deliberately a wildcard: a newly pinned artifact reaches the suites
     # that need it without a matching edit here, which is how SAUCE_KITCHEN_SO would otherwise have
-    # been silently absent. The artifacts come from GHCR, where the packages are private and this
+    # been silently absent. On internal runs the artifacts come from GHCR, where the packages are private and this
     # repository is granted read on each, so the built-in GITHUB_TOKEN is the whole credential —
     # no PAT, and nothing published publicly.
     #

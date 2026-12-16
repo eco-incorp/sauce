@@ -1,0 +1,40 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  public:
+    if: github.event_name == 'merge_group' || github.event.pull_request.head.repo.fork == true || github.repository_owner != 'eco-incorp'
+    uses: ./.github/workflows/ci.yml
+
+  internal:
+    if: github.event_name != 'merge_group' && github.event.pull_request.head.repo.fork != true && github.repository_owner == 'eco-incorp'
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/ci.yml
+
+  # Reusable workflow check names carry a caller prefix. Keep the exact required
+  # context and fail closed unless one full suite passed and the other was skipped.
+  ci:
+    name: Build & Test
+    needs: [public, internal]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the selected suite to pass
+        env:
+          PUBLIC: ${{ needs.public.result }}
+          INTERNAL: ${{ needs.internal.result }}
+        run: |
+          case "$PUBLIC:$INTERNAL" in
+            success:skipped|skipped:success) exit 0 ;;
+            *) echo "::error::public=$PUBLIC internal=$INTERNAL"; exit 1 ;;
+          esac
