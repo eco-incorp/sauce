@@ -6,6 +6,10 @@ on:
   # pull request; merge_group carries no pull_request payload for the action to read, so that run only reports.
   merge_group:
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   conventional-commits:
     name: Conventional Commits
