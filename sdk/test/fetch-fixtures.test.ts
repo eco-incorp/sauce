@@ -131,9 +131,9 @@ describe("maintenance fetches use explicit public RPC configuration", () => {
     );
     expect(resolved).not.toBeNull();
     const [, fork, literal] = resolved!;
-    // GitHub passes no repository variable to a fork's pull request: the literal is taken exactly
-    // where setup takes the public engine artifacts, and is a config the fetchers accept.
-    expect(action).toContain(`if: ${fork}\n`);
+    // Forks need the literal and public engines. Queue runs can read the repository
+    // variable but still need public engines because the group can include forks.
+    expect(action).toContain(`if: github.event_name == 'merge_group' || ${fork}\n`);
     expect(readConfig(JSON.parse(literal)).status).toBe(0);
     expect(action).not.toMatch(/\$\{\{\s*vars\./);
     expect(action).toContain('"$CHAIN_FIXTURE_RPC_CONFIG"');
