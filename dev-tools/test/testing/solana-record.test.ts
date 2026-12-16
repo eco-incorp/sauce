@@ -4,12 +4,13 @@
  * the file it writes replays with no RPC at all, to the same results.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { gunzipSync } from "node:zlib";
 
+import { nodeIo, runCli } from "../../../sdk/dist/cli/run.js";
 import { fork, type SolanaTestChain } from "../../src/testing/index.js";
 import { MAINNET_FEE, PINNED, pinnedCluster, pinnedPool, solanaMissing } from "./solana-support.js";
 
@@ -116,6 +117,66 @@ describe(
       await live.fund(live.account(0).pot, { USDC: "1" });
       assert.equal(await live.balanceOf(live.account(0).pot, "USDC"), 1_000_000n);
       await live.stop();
+    });
+
+    it("keeps a mixed swap within its compute reservation", async () => {
+      const rpc = await pinnedCluster({ withSauce: true });
+      let chain: SolanaTestChain | undefined;
+      try {
+        chain = await fork("solana", { rpcUrl: rpc.url });
+        const pot = chain.account(0).pot;
+        await chain.fund(pot, { USDC: "100" });
+        const orca = pinnedPool("orca-whirlpool-sol-usdc");
+        const phoenix = pinnedPool("phoenix-sol-usdc");
+        const source = `function main(pool: Address, market: Address): Uint256 {
+              let bought = 0;
+              for (let i = 0; i < 8; i++) {
+                bought += Phoenix.Market.swap(market, USDC, WSOL, 0, 120000000000000000, 0);
+              }
+              return bought + Orca.Whirlpool.swap(pool, USDC, WSOL, 100000000, 120000000000000000, 0);
+        }`;
+        const args = [orca, phoenix];
+        const program = join(dir, "unheld.sauce.ts");
+        writeFileSync(program, source);
+        let stdout = "";
+        let stderr = "";
+        const code = await runCli(
+          [
+            "tx",
+            program,
+            "--chain",
+            "solana",
+            "--rpc-url",
+            rpc.url,
+            "--owner",
+            chain.account(0).address,
+            "--args",
+            ...args,
+          ],
+          {
+            ...nodeIo(),
+            stdout: (line) => {
+              stdout += line;
+            },
+            stderr: (line) => {
+              stderr += line;
+            },
+          },
+        );
+        assert.equal(code, 0, stderr);
+        const { computeStops } = JSON.parse(stdout);
+        assert.equal(computeStops.length, 1);
+        assert.equal(computeStops[0].pool, orca);
+        assert.equal(computeStops[0].skipped, true);
+        const result = await chain.run({ source }, { args });
+        // Eight book walks are reserved even though these amounts cause them to skip at run time.
+        // That leaves too little to admit the Orca swap; without the reservations it spends USDC.
+        assert.equal(result.delta(pot, "USDC"), 0n);
+        assert.equal(result.returned, 0n);
+      } finally {
+        await chain?.stop();
+        await rpc.close();
+      }
     });
 
     it("refuses a recording of another chain's file", async () => {

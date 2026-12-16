@@ -114,6 +114,58 @@ Up to 0.99.6, a program compiled through the SDK could not carry type annotation
 The examples for those releases that use annotations compile with the compiler the release ships,
 which the SDK exports as `@eco-incorp/sauce/compiler`.
 
+## Unreleased
+
+Same compiler and engines as 1.2.1.
+
+### SauceScript
+
+No language change.
+
+### The `sauce` command and the MCP server
+
+- **Fixed (Solana): `sauce tx` budgets a cook's swaps in rank order.** A swap the cook cannot
+  afford beside higher-ranked swaps is held to the skip stop. It costs a few checks instead of
+  keeping its full reservation while trading nothing. Higher-ranked swaps can fill where they
+  were skipped before, and a lower-ranked swap may stop sooner. A pool already past its price
+  limit or with nothing to trade at its price is held to the skip stop too: it cannot start an
+  unbudgeted swap if its price moves before the cook lands. A Crema swap is reserved its
+  tick-array scan. `sauce simulate`, `sauce run` and the MCP server's tools use the same budget.
+  Where even the least the swaps cost leaves no units to share, the command says so and holds no
+  swap. A Phoenix order that matches many resting orders can cost more than its estimate.
+  When the ranked plan reverts for a reason other than compute, the command can use the per-swap
+  reservation instead if it passes simulation. Both plans are simulated on one snapshot of the
+  cook's accounts with the same setup facts, read once. `sauce tx` says when it could not check.
+  The comparison does not install the local simulator.
+
+  The router costs and sizes from 1.2.1 are unchanged. In a test cook that mixes Crema and Orca
+  swaps near the compute cap, each `cremaAtLimit` call cost 4,124 more compute units than on 1.2.0
+  and each `crema` swap 1,432 fewer; in a cook with one swap, `crema` and `cremaStopped` cost 1,434
+  to 1,535 fewer and `cremaAtLimit` 1,552 to 1,574 more. A program that mixes Crema with another
+  concentrated-liquidity venue at a price is 632 bytes larger, and one that calls only Crema, or
+  Crema with Phoenix, 29 bytes. Simulate a cook near the 1,400,000-unit cap before sending it.
+
+- **Changed (Solana):** RPC and release-check errors during a swap-budget simulation now stop
+  `sauce run` instead of becoming a note. They can also stop `sauce tx` and `sauce_tx` when those
+  commands simulate the two plans. If only the local simulator is unavailable, `run` can still use
+  the cluster's simulation before sending; `sauce tx` and `sauce_tx` can return an unchecked
+  estimate.
+
+### SDK
+
+- **Added (`@eco-incorp/sauce/svm`):** `svmAllocateStops`, with `SvmStopSite` and `SvmAllocation`;
+  `svmSwapRouterUnits`; and the reservations `SVM_SWAP_PINNED`, `SVM_SWAP_UNHELD`,
+  `SVM_SWAP_UNHELD_DLMM` and `SVM_CREMA_SWAP_FIXED`. `SvmProgramStops` gains `pinned`, its
+  `unbounded` gains `least`, and `SvmComputeStop` gains `idle`. `routes.CompiledSauceProgram` gains
+  `unheldRuns`, one entry per Phoenix or Meteora DLMM swap site: its account derivation and run
+  count, or `null` when the program supplies the loop count at run time.
+
+### The testing kit
+
+- **Changed (Solana):** `SolanaTestChain.run` and `simulate` budget swaps in the same order as the
+  command and reserve compute for each Phoenix and Meteora DLMM swap. Near the compute cap, a
+  cook may hold or skip different pools than it did in 1.2.1.
+
 ## SDK 1.2.1 — 2026-12-11
 
 Compiler 2.6.4, v12-evm 1.5.0, kitchen-evm 1.5.0, v12-svm 1.4.1 and kitchen-svm 1.1.0. Same compiler
