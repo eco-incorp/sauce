@@ -22,7 +22,7 @@ Settle validation SHALL return a candidate only after successful decoding under 
 
 ### Requirement: sauce.verify.R002 | Prefer identity mismatch over candidate parse errors
 
-If any candidate decodes but its hash is not accepted, validation SHALL report a program-hash mismatch rather than another candidate's parse error. If no candidate decodes, it SHALL preserve the first parse error. This is diagnostic precedence, not permission to accept a mismatched program.
+If no accepted pin matches and at least one candidate decodes, validation SHALL report a program-hash mismatch rather than another candidate's parse error. If the pin list is non-empty and no candidate decodes, validation SHALL preserve the first parse error.
 
 #### Scenario: Mixed parse and identity failures
 
@@ -31,7 +31,7 @@ If any candidate decodes but its hash is not accepted, validation SHALL report a
 
 ## Source and test evidence
 
-At the pinned revision: `sdk/src/verify/decode.ts:422-476` implements R001 and R002. Existing suites are `sdk/test/verify.test.ts` and `sdk/test/verify-execution.e2e.test.ts`; this document asserts no execution result.
+At the pinned revision, `sdk/src/verify/decode.ts:422-477` implements R001 and R002. `sdk/test/verify-calls.test.ts:131-151` covers a later matching pin and case-insensitive matching. `sdk/test/verify.test.ts:205` explains the mixed-failure test.
 
 ## Review and measurement boundary
 
