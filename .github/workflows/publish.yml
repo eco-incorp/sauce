@@ -43,7 +43,7 @@ name: Publish
 # left the run red on a release that had in fact succeeded, which is worse than
 # not publishing there at all.
 #
-# v12 artifacts come from GitHub release assets via the built-in GITHUB_TOKEN.
+# v12 artifacts come from GitHub Packages via the built-in GITHUB_TOKEN.
 
 on:
   workflow_dispatch:
@@ -73,8 +73,8 @@ permissions:
 
 jobs:
   # No secrets and no write access: it only reads history and the public registry, and reports.
-  # Reject non-main releases before building. The npm-publish environment enforces
-  # the branch restriction for the job that can authenticate to npm.
+  # Reject non-main releases before building. The npm-publish environment restricts
+  # trusted publishing only, not use of the shared NPM_TOKEN by other workflows.
   plan:
     name: Plan the release
     runs-on: ubuntu-latest

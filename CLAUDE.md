@@ -2274,14 +2274,21 @@ the newest release) to publish that number instead; it replaces only the number,
 to release, and the summary shows both. Releases from a `release/*` maintenance line are not
 supported: a real run is refused on any ref but `main`.
 
-**Release permissions.** npm trusts `eco-incorp/sauce`, `publish.yml`, and the
-`npm-publish` GitHub environment for direct publishing. GitHub allows only the `main` branch to
+**Release permissions.** Before merging the trusted publishing change, a package maintainer must
+confirm that npm trusts `eco-incorp/sauce`, `publish.yml`, and the `npm-publish` GitHub environment
+for direct publishing. GitHub allows only the `main` branch to
 deploy to that environment. The publish job uses `id-token: write` to authenticate to npm, packs
 the release with `pnpm pack`, and uploads that same tarball with the npm CLI. The plan job rejects
 other refs early. The GitHub release job holds `contents: write` and has no npm publishing permission.
 
-`deprecate.yml` still uses the organization `NPM_TOKEN` for `npm deprecate`. Older workflow
-revisions in this repository can also reference that secret while it is shared with Sauce.
+If upload fails with an authentication error, check the npm trusted publisher settings first:
+a failed OIDC exchange may surface only as an upload failure. Confirm the version is absent
+from npm before retrying the failed job.
+
+The environment restricts OIDC only. `deprecate.yml` still uses the organization `NPM_TOKEN`
+for `npm deprecate`. New and old workflows on other branches can also reference it. Whether
+npm disallows token publishing for this package is unverified. To prevent that bypass, disallow
+token publishing on npm or remove this repository's access to publish-capable tokens.
 Before removing Sauce's access to the shared secret, migrate deprecation to a package-scoped
 credential or a maintainer's interactive npm session.
 
