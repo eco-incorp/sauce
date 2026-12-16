@@ -2,7 +2,7 @@
  * The SDK's default prediction is the Kitchen's own (the acceptance of SAU-141): on the stack the
  * SDK pins, stood up from the release's creation code on a local anvil, `v12PredictPot` gives every
  * Pot where the Kitchen says it places it — a Private Pot, one with its Router fixed, a Shared Pot —
- * and the Kitchen's `deployPot` lands the Pot there, a 2,886-byte contract with its owner, salt and
+ * and the Kitchen's `deployPot` lands the Pot there, a 3,524-byte contract with its owner, salt and
  * Kitchen as the SDK says.
  *
  * Funds sent to a predicted address are safe only if a Pot is deployed there, and no SDK can know

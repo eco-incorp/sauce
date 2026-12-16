@@ -46,8 +46,10 @@
 //      still has code, for the Pots minted before the switch. A coverage scan then reads the other
 //      canonical EVM chains of --rpc-config, and fails one whose Kitchen proxy has code that
 //      ROUTER_CHAINS lacks. A FAIL here is a release blocker: it is never published around.
+//      During the 1.5.2 rollout, also verify that engine 1.5.0 still has code on every chain that
+//      ran it. The SDK still selects it for fixed-Router and Shared Pots on that release's Router.
 //   3. A new owner's Pot, on all six: the installed `sauce pot` names the Pot the Kitchen's own
-//      `predictPot` names, finds none there, then deploys it (2,886 bytes of code) on the Router the
+//      `predictPot` names, finds none there, then deploys it (3,524 bytes of code) on the Router the
 //      Kitchen hands out.
 //   4. A cook, on all six: the installed `sauce run` cooks on it; the mined transaction goes to that
 //      Pot and names the package's engine, and the trace of it returns the program's 7.
