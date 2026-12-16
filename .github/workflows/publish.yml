@@ -31,7 +31,7 @@ name: Publish
 # hand. If the run can no longer be re-run, an admin tags the commit it built (shown on the run) as
 # `vX.Y.Z` and creates the release by hand; the next dispatch then continues from that tag.
 #
-# Publishes to public npmjs.com using npm Trusted Publishing. npm trusts this workflow
+# Publishes to public npmjs.com using npm Trusted Publishing. npm must trust this workflow
 # in the npm-publish environment, which allows deployments from main only.
 #
 # GitHub Packages was dropped deliberately: it is not a distribution channel
