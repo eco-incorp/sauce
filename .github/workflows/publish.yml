@@ -125,7 +125,7 @@ jobs:
           path: ${{ runner.temp }}/notes.md
           if-no-files-found: error
 
-  # THE GATE. A dispatch matches neither ci.yml's nor lint.yml's `push`/`pull_request` filters, so
+  # THE GATE. A dispatch matches neither checks.yml's nor lint.yml's `push`/`pull_request` filters, so
   # without these the release would publish whatever compiled with no test, lint or typecheck run
   # against the commit. They call the same workflows CI runs rather than repeating their steps.
   # Skipped on a dry run, and when no commit drives a release.

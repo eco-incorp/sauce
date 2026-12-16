@@ -4,6 +4,9 @@ on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
     branches: [main]
+  # A merge queue entry reports this required check too. The title was checked on the pull request (and is re-checked
+  # on every edit); merge_group carries no pull_request payload for the action to read, so that run only reports.
+  merge_group:
 
 permissions:
   pull-requests: read
@@ -12,7 +15,10 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: amannn/action-semantic-pull-request@v5
+      - if: github.event_name == 'merge_group'
+        run: echo "The pull request title was checked on the pull request; nothing to check on a merge queue entry."
+      - if: github.event_name == 'pull_request'
+        uses: amannn/action-semantic-pull-request@v5
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:

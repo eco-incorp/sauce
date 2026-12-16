@@ -348,7 +348,7 @@ gen-schema`; `program.unit.test.ts` fails while `actions/action-program.schema.j
   (corroboration, never the guarantee) is the one check it cannot repeat. It is EXPLICIT, never a
   fallback (a fork's workflow has a `GITHUB_TOKEN` too, so "no credential" cannot select it), never
   reads the credential, and caches apart, under `node_modules/.cache/sauce-engine-releases/npm/`. CI
-  selects it where `.github/actions/setup` sees a fork's pull request or a fork's own repository;
+  selects it for every merge group, a fork's pull request or a fork's own repository;
   `publish.yml` pins the private source. A compiler bump has no public source until a version built
   from its row is published and pinned. In either mode every failure stops the sync: nothing a
   previous sync left on disk stands in for a refused read or a digest that does not match.
