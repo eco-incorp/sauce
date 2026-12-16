@@ -572,7 +572,7 @@ try {
         const result = await chain.run({ source: 'function main(a: Uint256): Uint256 {\\n  return a * 2;\\n}\\n' }, { args: [21n] });
         assert.equal(result.returned, 42n, 'a program cooks on the testing kit from a clean install');
         const potCode = await chain.client.getCode({ address: first.pot });
-        assert.equal((potCode.length - 2) / 2, 2886, 'the Pot that cook deployed is the release Pot, 2886 bytes');
+        assert.equal((potCode.length - 2) / 2, 3524, 'the Pot that cook deployed is the release Pot, 3524 bytes');
 
         // A V3 swap on the default path, through the release Router: two mock tokens and a mock pool
         // (the repository fixtures: this check runs from the repository, the package ships no
@@ -679,7 +679,7 @@ try {
         assert.equal(ran.deployPot.status, 'success', 'after deploying it');
         assert.equal(ran.cook.status, 'success', 'and the cook succeeded');
         const secondCode = await chain.client.getCode({ address: status.pot });
-        assert.equal((secondCode.length - 2) / 2, 2886, 'the Pot has the release code at the predicted address');
+        assert.equal((secondCode.length - 2) / 2, 3524, 'the Pot has the release code at the predicted address');
         console.log('Clean package install: the installed sauce pot predicts, then sauce run deploys and cooks on, the Pot the Kitchen places, on the kit local chain');
       } finally {
         await chain.stop();

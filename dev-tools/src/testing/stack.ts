@@ -3,13 +3,10 @@
  *
  * On a fork of a chain that already runs the release, the stack there is used as it is: its
  * Kitchen keeps its owner and execution fee (`zeroFee` impersonates the owner to clear it). A
- * chain runs the release when every contract has code, the Kitchen reports the Pot hash and the
- * Router the engine gates on, and — from kitchen-evm 1.4.0, where a Pot is CREATE3 — places a Pot
- * where this package's `v12PredictPot` does, so a fork past the release's rollout is never
- * deployed over. A fork whose Kitchen runs this release's Pots but still hands out an earlier Router
- * gets the release's engine and Router and the Kitchen's `setRouter`, as v12's rollout does it; its
- * Kitchen is never redeployed. Anywhere else — an empty node, or a fork of a chain without the
- * release — it is deployed from the release's creation code by the SDK's `deployReleaseStack`
+ * chain runs the release when each contract has code, the Kitchen reports the release's Pot hash
+ * and Router, and `predictPot` agrees with the SDK for CREATE3 Pots. On a fork with the same Pot
+ * family, upgrade the Kitchen implementation and Router in place, leaving its proxy and existing
+ * Pots intact. Otherwise, deploy from the release's creation code with `deployReleaseStack`
  * (`sdk/src/evm/release-stack.ts`), the deployment the SDK's own suites run through
  * `sdk/test/evm/gated-engine.ts`. The Kitchen is then owned by `owner` and charges no fee.
  */
@@ -76,6 +73,7 @@ export async function setUpStack(
     kitchen: Address;
     potInitCodeHash: Hex;
     scheme?: "create3";
+    authentication?: "provenance";
     potProxyInitCodeHash?: Hex;
   }>("V12EngineGate");
   const kitchenArtifact = artifact<{ abi: Abi; bytecode: Hex }>("V12Kitchen");
@@ -109,8 +107,7 @@ export async function setUpStack(
     }
   };
 
-  // The Kitchen is the release's: it has code, mints the Pots the engine accepts (it reports the
-  // Pot hash the engine gates on) and places them where this package predicts.
+  // A live Kitchen must mint the release's Pots, even when the engine accepts older Pots too.
   const kitchenLive = async (): Promise<boolean> => {
     if (!(await has(kitchen))) return false;
     const hash = (await read("potInitCodeHash")) as Hex;
@@ -164,10 +161,12 @@ export async function setUpStack(
   const live = await releaseLive();
   if (live) {
     if (options.zeroFee) await zeroFee();
-  } else if (await kitchenLive()) {
-    // The Kitchen runs this release's Pots but hands out an earlier Router (or the release's
-    // engine and Router are not there yet): they are deployed and the Kitchen switched to them, as
-    // v12's rollout does. The Kitchen and its implementation are never redeployed.
+  } else if (
+    (await kitchenLive()) ||
+    (gate.authentication === "provenance" && (await has(kitchen)) && (await predictsPot()))
+  ) {
+    // Provenance preserves the CREATE3 family even when an upgrade changes the Pot init code.
+    // Upgrade the existing proxy instead of clearing its code or touching previously minted Pots.
     await asKitchenOwner(async (kitchenOwner) => {
       const walletClient = createWalletClient({ transport: http(url) });
       await upgradeReleaseStack(
@@ -178,8 +177,7 @@ export async function setUpStack(
     });
     if (!(await releaseLive())) {
       throw new Error(
-        "the fork's Kitchen did not take this release's Router: after setRouter it does not " +
-          `hand out ${router}, or its engine or Router has no code`,
+        `the fork's Kitchen failed the release check after upgrade: expected the released Pot and Router ${router} and deployed engine and Router code`,
       );
     }
     if (options.zeroFee) await zeroFee();
