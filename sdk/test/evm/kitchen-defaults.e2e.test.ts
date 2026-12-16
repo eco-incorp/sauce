@@ -55,7 +55,7 @@ const OWNERS: readonly Address[] = [
 ];
 const SALTS: readonly Hex[] = [DEFAULT_POT_SALT, potSalt("treasury")];
 /** The size of the released Pot's runtime, every kind. */
-const POT_CODE_BYTES = 2_886;
+const POT_CODE_BYTES = 3_524;
 
 const PORT = freePortSync();
 const transport = http(`http://127.0.0.1:${PORT}`, {
