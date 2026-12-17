@@ -63,7 +63,10 @@ The SDK's 0.99.x releases included breaking changes in patch versions. Read each
 
 ## Which versions work together
 
-Each SDK release and the five releases it pins:
+**Before publishing the unreleased SDK:** deploy the 1.5.2 EVM stack on every supported chain.
+Run the live release gate and verify that engine 1.5.0 still has code on every chain that ran it.
+Publish only after both checks pass. Until 1.5.2 is live on a chain, deploying and cooking with
+a new Pot there can fail.
 
 | SDK        | Compiler | v12-evm | kitchen-evm | v12-svm | kitchen-svm |
 | ---------- | -------- | ------- | ----------- | ------- | ----------- |
@@ -121,7 +124,7 @@ which the SDK exports as `@eco-incorp/sauce/compiler`.
 - Engine 1.5.2 validates `TRY` return boundaries and uses CREATE3 provenance authentication.
 - Kitchen 1.5.2 keeps Pot addresses and `setRouter(address)`. On new dynamic Pots, the setter only
   accepts the Kitchen's current Router. Older fixed-Router and Shared Pots keep their release's engine.
-- Deploy the 1.5.2 EVM stack before publishing this SDK. Solana pins are unchanged.
+- Solana pins are unchanged.
 
 ## SDK 1.2.1 — 2026-12-11
 
