@@ -11,10 +11,9 @@
 // folder, and the files npm always adds or leaves out. `check-packed-package.mjs` packs with the
 // same command, so the two cannot disagree; a reading of `files` written here could.
 //
-// It runs at the end of the SDK's build, not in a `prepack` hook: every path that ships or checks the
-// package builds the SDK with this script (CI's build action, `pnpm build` in publish.yml), while the
-// packed check packs with `--ignore-scripts` and publish.yml publishes with `pnpm publish`, so a hook
-// would run on one and not the other.
+// Prune in the SDK build, which both CI and publish.yml run. A `prepack` hook would run during
+// `pnpm pack` in publish.yml (before `npm publish <tarball>`) but not in the packed check,
+// which runs `npm pack --ignore-scripts`.
 import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

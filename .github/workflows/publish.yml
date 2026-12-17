@@ -181,9 +181,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # GH_TOKEN: the sdk build's sync step downloads V12RuntimeBytecode from the eco-incorp/v12
-      # v12-evm release, and that repo is private. Without it the artifact is skipped with a warning
-      # and the verify step below refuses to publish.
+      # The SDK build uses GITHUB_TOKEN to read V12RuntimeBytecode from the private v12
+      # packages on GitHub Packages. The verify step below refuses to publish without it.
       - name: Build all areas (sdk + actions + mcp)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -191,9 +190,8 @@ jobs:
         run: pnpm build
 
       # `pnpm build`'s sync writes only the JSON artifacts; the SVM engine binaries land in
-      # `sdk/dist/artifacts/svm` only under `--fetch-v12-engines`. Run it explicitly (with the
-      # private-repo token) so the gated `.so` ship in the tarball — the ONLY way a consumer gets the
-      # engine, since eco-incorp/v12 is private and the fetch path is closed to them.
+      # `sdk/dist/artifacts/svm` only under `--fetch-v12-engines`. Run it explicitly with
+      # GITHUB_TOKEN so consumers get the `.so` files without access to the private packages.
       - name: Fetch + ship the SVM engine binaries
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

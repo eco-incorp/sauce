@@ -2276,10 +2276,13 @@ supported: a real run is refused on any ref but `main`.
 
 **Release permissions.** Before merging the trusted publishing change, a package maintainer must
 confirm that npm trusts `eco-incorp/sauce`, `publish.yml`, and the `npm-publish` GitHub environment
-for direct publishing. GitHub allows only the `main` branch to
-deploy to that environment. The publish job uses `id-token: write` to authenticate to npm, packs
-the release with `pnpm pack`, and uploads that same tarball with the npm CLI. The plan job rejects
-other refs early. The GitHub release job holds `contents: write` and has no npm publishing permission.
+for direct `npm publish` and report whether npm disables token publishing for this package.
+Recheck the publisher before the first release and verify the OIDC exchange and provenance on that run.
+
+The `npm-publish` environment has one deployment branch rule, `main`. The plan job rejects real
+releases from other refs. The publish job uses `id-token: write` to authenticate to npm. The separate
+GitHub release job holds `contents: write` and has no npm publishing permission. There is no tag
+ruleset protecting `refs/tags/v*` from being moved or deleted.
 
 If upload fails with an authentication error, check the npm trusted publisher settings first:
 a failed OIDC exchange may surface only as an upload failure. Confirm the version is absent
@@ -2321,8 +2324,10 @@ a file in a workspace's `dist`), and changes nothing else: the pattern also matc
 regular expressions and longer comments, where a cut breaks the file, so any other refused
 `sourceMappingURL` fails the build, named, and is fixed where it is written. What ships is npm's own
 list (`npm pack --dry-run --json`), never a reading of `files`; the prune runs in the build, not a
-`prepack` hook, because the packed check packs with `--ignore-scripts` and publish.yml publishes
-with `pnpm publish`. `check-packed-package.mjs` holds the tarball to the same rule.
+`prepack` hook, because `check-packed-package.mjs` runs `npm pack --ignore-scripts` to check the
+tarball. `publish.yml` runs `pnpm pack` followed by `npm publish <tarball>`. Publishing a tarball
+skips `prepublishOnly`, `publish` and `postpublish`; use an explicit workflow step for release-only
+work and keep changes that the packed check must see in the build.
 A directive's URL, a map's `sourceRoot` and each of its `sources` count only as literal relative
 paths inside the package: letters, digits, `.`, `_`, `-` and `/`, not starting with `/`, no empty
 segment. Anything else (`%2e%2e`, `?`, `#`, `\`, a space or control character, a scheme, a leading
