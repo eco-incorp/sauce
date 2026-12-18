@@ -1,9 +1,8 @@
 name: Deprecate versions
 
-# Manual, on-demand deprecation of published npm versions. Uses the same NPM_TOKEN
-# secret as publish.yml, so a version can be deprecated without a local npmjs.com
-# login. `npm deprecate` (unlike `unpublish`) is permitted from the bypass-2FA
-# token; it only sets a warning, it does not remove the tarball.
+# Manual, on-demand deprecation uses the organization's NPM_TOKEN, not the
+# trusted publisher used by publish.yml. `npm deprecate` sets a warning for
+# consumers without removing the tarball.
 on:
   workflow_dispatch:
     inputs:

@@ -2178,7 +2178,8 @@ run has its own concurrency group, so it never waits behind or cancels a real re
 run would count from `v0.99.18`. Locally npm is not consulted (see below); `--notes <file>` writes the
 notes. Then Checks and Lint gate the commit, the build stamps the **root** `package.json` version and
 fetches the SVM engine binaries, and the single `@eco-incorp/sauce` goes to **public npmjs.com only**
-(`NPM_TOKEN`). Only after that does a separate `contents: write` job create the `vX.Y.Z` tag and the
+using npm Trusted Publishing. Only after that does a separate `contents: write` job create the
+`vX.Y.Z` tag and the
 GitHub release, from the plan's own number and notes (the default-branch ruleset requires a pull
 request, so nothing is pushed to `main`). The baseline is found by tag name, not by reachability:
 `v1.0.0` was cut from a side commit, so a reachability-based tool would count from `v0.99.18`. GitHub
@@ -2273,17 +2274,26 @@ the newest release) to publish that number instead; it replaces only the number,
 to release, and the summary shows both. Releases from a `release/*` maintenance line are not
 supported: a real run is refused on any ref but `main`.
 
-**Hardening this repository does not have, and the workflow cannot provide.** The "refuse any ref but
-`main`" check lives in the file it guards, so it is a convenience, not an access control: a dispatch
-or a tag push runs the `publish.yml` of the ref it names, every commit from before this change still
-carries the old one (a `v*` tag-push trigger and a dispatch with a typed `version`, neither checked),
-and `NPM_TOKEN` is an organisation secret granted to the repository, with no environment scoping it
-to a ref. What closes that is repository administration: an environment (`npm`) whose deployment
-branches are `main` only, holding the token instead of the organisation, referenced by `environment:`
-on the `publish` job and on `deprecate.yml`; and a tag ruleset on `refs/tags/v*`. A ruleset can stop a
-tag moving or being deleted. Whether it can also reserve creation for this workflow depends on its
-bypass list, because the release job creates the tag with `GITHUB_TOKEN`: check that before relying on
-it. Neither is set today.
+**Release permissions.** Before merging the trusted publishing change, a package maintainer must
+confirm that npm trusts `eco-incorp/sauce`, `publish.yml`, and the `npm-publish` GitHub environment
+for direct `npm publish` and report whether npm disables token publishing for this package.
+Recheck the publisher before the first release and verify the OIDC exchange and provenance on that run.
+
+The `npm-publish` environment has one deployment branch rule, `main`. The plan job rejects real
+releases from other refs. The publish job uses `id-token: write` to authenticate to npm. The separate
+GitHub release job holds `contents: write` and has no npm publishing permission. There is no tag
+ruleset protecting `refs/tags/v*` from being moved or deleted.
+
+If upload fails with an authentication error, check the npm trusted publisher settings first:
+a failed OIDC exchange may surface only as an upload failure. Confirm the version is absent
+from npm before retrying the failed job.
+
+The environment restricts OIDC only. `deprecate.yml` still uses the organization `NPM_TOKEN`
+for `npm deprecate`. New and old workflows on other branches can also reference it. Whether
+npm disallows token publishing for this package is unverified. To prevent that bypass, disallow
+token publishing on npm or remove this repository's access to publish-capable tokens.
+Before removing Sauce's access to the shared secret, migrate deprecation to a package-scoped
+credential or a maintainer's interactive npm session.
 
 `docs/changelog.md` is not written by the pipeline and the ruleset needs a pull request for it: dispatch
 with `dry_run` for the number, land the `docs(changelog)` entry (it drives no release), then release.
@@ -2314,8 +2324,10 @@ a file in a workspace's `dist`), and changes nothing else: the pattern also matc
 regular expressions and longer comments, where a cut breaks the file, so any other refused
 `sourceMappingURL` fails the build, named, and is fixed where it is written. What ships is npm's own
 list (`npm pack --dry-run --json`), never a reading of `files`; the prune runs in the build, not a
-`prepack` hook, because the packed check packs with `--ignore-scripts` and publish.yml publishes
-with `pnpm publish`. `check-packed-package.mjs` holds the tarball to the same rule.
+`prepack` hook, because `check-packed-package.mjs` runs `npm pack --ignore-scripts` to check the
+tarball. `publish.yml` runs `pnpm pack` followed by `npm publish <tarball>`. Publishing a tarball
+skips `prepublishOnly`, `publish` and `postpublish`; use an explicit workflow step for release-only
+work and keep changes that the packed check must see in the build.
 A directive's URL, a map's `sourceRoot` and each of its `sources` count only as literal relative
 paths inside the package: letters, digits, `.`, `_`, `-` and `/`, not starting with `/`, no empty
 segment. Anything else (`%2e%2e`, `?`, `#`, `\`, a space or control character, a scheme, a leading
