@@ -82,6 +82,7 @@ export const v12PotAbi = parseAbi([
   "error RouterFixed()",
   "error SharedRouterNotFixed()",
   "error RouterHasNoCode()",
+  "error UnapprovedRouter(address router)",
   "error RouterUnset()",
   "error WrongDeployer()",
 ]);

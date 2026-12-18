@@ -107,7 +107,8 @@ describe("the release table", () => {
       own["kitchen-evm"].version,
       own["v12-svm"].version,
       own["kitchen-svm"].version,
-    ]).toEqual(["1.5.0", "1.5.0", "1.4.1", "1.1.0"]);
+    ]).toEqual(["1.5.2", "1.5.2", "1.4.1", "1.1.0"]);
+    expect(own["v12-evm"].authentication).toBe("provenance");
     expect(v12EngineAddress().toLowerCase()).toBe(own["v12-evm"].engine?.toLowerCase());
     expect(v12SvmEngineProgramId()).toBe(own["v12-svm"].engine);
     // The synced release is that row's own: versions, Kitchen and Pot identity.
@@ -147,7 +148,7 @@ describe("the release table", () => {
     const engine = v12EngineAddress();
     expect(engineRunsCompiler("evm", engine, "2.6.2")).toBe(false);
     expect(() => assertEngineRunsCompiler("evm", engine, "2.6.2")).toThrow(
-      /v12-evm 1\.5\.0, which runs compiler 2\.6\.4 output/,
+      /v12-evm 1\.5\.2, which runs compiler 2\.6\.5 output/,
     );
   });
 
@@ -163,7 +164,7 @@ describe("the release table", () => {
       getAddress("0xcc5e707d3c063Faae1e0dAf2C6CBc2Fd076AE759"),
       getAddress("0xBbBaB15200b9031fB7Fd31811Cb62b6F83DF24e6"),
     ];
-    // The installed row: v12-evm and kitchen-evm 1.5.0, the Router that answers HyperSwap V3's
+    // The 2.6.4 row: v12-evm and kitchen-evm 1.5.0, the Router that answers HyperSwap V3's
     // callback, and the engine built for it.
     expect([current["v12-evm"].version, current["kitchen-evm"].version]).toEqual([
       "1.5.0",
@@ -197,10 +198,10 @@ describe("the release table", () => {
     expect(() => assertEngineRunsCompiler("evm", E1, "2.6.4")).not.toThrow();
     expect(() => assertEngineRunsCompiler("evm", E1, "2.6.3")).not.toThrow();
     expect(() => assertEngineRunsCompiler("evm", E2, "2.6.3")).toThrow(
-      /runs compiler 2\.6\.4 output/,
+      /runs compiler 2\.6\.4, 2\.6\.5 output/,
     );
     expect(() => assertEngineRunsCompiler("evm", E2, "2.6.2")).toThrow(
-      /which runs compiler 2\.6\.4 output/,
+      /which runs compiler 2\.6\.4, 2\.6\.5 output/,
     );
   });
 

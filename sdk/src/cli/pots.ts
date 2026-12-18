@@ -373,7 +373,8 @@ async function evmRecord(input: {
       : family.scheme === "create3"
         ? {
             potProxyInitCodeHash: family.hash,
-            potProfileHash: family.sets[0]!["kitchen-evm"].potProfileHash!,
+            // The selected set's: a fixed-Router or Shared Pot keeps the profile it was minted with.
+            potProfileHash: (set ?? family.sets[0])!["kitchen-evm"].potProfileHash!,
           }
         : { potInitCodeHash: family.hash };
   // Told by neither: a Pot with no owner is a Shared one, and any other its owner's.

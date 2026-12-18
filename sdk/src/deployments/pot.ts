@@ -202,11 +202,11 @@ export function potFamilyEngine(family: PotFamily): Address {
 }
 
 /**
- * The release set a Pot of `family` and `kind` runs on. A fixed-Router or Shared Pot of a CREATE3
- * family runs only on the engine built for its Router (the engine compiles in one fixed Router), so
- * its set is the newest of the family whose Kitchen release fixes `router`, its `router()` read on
- * chain; `undefined` when no set fixes that Router, or when `router` is not given. Any other Pot's
- * set is the family's first: the installed one for the default family.
+ * The release set the SDK uses for a Pot of `family` and `kind`. For a fixed-Router or Shared Pot
+ * of a CREATE3 family, the SDK keeps using the newest release set that pins the Pot's on-chain
+ * `router()`, even if a newer engine also accepts its provenance. An unknown or omitted Router
+ * returns `undefined`. Any other Pot uses the family's first set: the installed one for the default
+ * family.
  */
 export function potReleaseSet(
   family: PotFamily,

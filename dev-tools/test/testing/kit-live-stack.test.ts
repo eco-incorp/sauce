@@ -166,7 +166,12 @@ describe(
           "utf8",
         ),
       ) as {
-        evm: { factory: Address; contracts: Record<"engine" | "router", { guardedSalt: Hex }> };
+        evm: {
+          factory: Address;
+          contracts: Record<"engine" | "router", { guardedSalt: Hex }> & {
+            kitchenImplementation: { address: Address };
+          };
+        };
       };
       const childOf = (guardedSalt: Hex): Address =>
         getCreate2Address({
@@ -271,10 +276,13 @@ describe(
       assert.equal(now.engine, engine);
       assert.notEqual(await codeOf(engine), "0x");
       assert.notEqual(await codeOf(router), "0x");
-      // (3) The Kitchen's proxy and what it delegates to are as they were, and the Pot keeps the
-      // Router it was minted with.
+      // (3) The proxy switches implementation but keeps its code and the existing Pot.
       assert.equal(await codeOf(stack.kitchen), before.kitchen);
-      assert.equal(await slotOf(), before.slot);
+      assert.notEqual(await slotOf(), before.slot);
+      assert.equal(
+        getAddress(`0x${((await slotOf()) ?? "0x").slice(-40)}`),
+        installed.evm.contracts.kitchenImplementation.address,
+      );
       assert.equal(await codeOf(implementation), before.implementation);
       assert.equal(await codeOf(stack.engine), before.engine);
       assert.equal(await codeOf(stack.router), before.router);

@@ -567,7 +567,7 @@ describeSwitched(
       expect(shared.run.stderr).toContain("is a Shared Pot whose Router");
     }, 180_000);
 
-    it("a Pot minted after the switch names engine 1.5.0, with no such note", async () => {
+    it("a Pot minted after the switch names the installed engine, with no such note", async () => {
       for (const pot of [local.fixedPot!, local.sharedPot!]) {
         const { engine, run } = await txOn(pot);
         expect(engine).toBe(E2);
@@ -649,3 +649,65 @@ describeSwitched(
     }, 120_000);
   },
 );
+
+for (const from of ["1.4.0", "1.5.0"]) {
+  if (!hasLegacyArtifacts("evm", from) && process.env.CI) {
+    throw new Error(
+      `the ${from} release's artifacts (src/artifacts/legacy) are missing in CI. This suite must ` +
+        'never skip here — see the "Sync engine artifacts" step in .github/workflows/ci.yml.',
+    );
+  }
+  const describeFrom = hasLegacyArtifacts("evm", from) ? describeEvm : describe.skip;
+
+  describeFrom(
+    `a fixed-Router or Shared Pot minted on kitchen-evm ${from} imports as that release`,
+    () => {
+      // The record's profile must be the release's that minted the Pot, as its engine and release are,
+      // not the installed release's.
+      const row = legacyRow("evm", from);
+      let local: LocalChain;
+      let work: string;
+
+      beforeAll(async () => {
+        work = mkdtempSync(join(tmpdir(), `sauce-pot-import-${from}-`));
+        local = await startChain("base", { upgraded: true, from });
+      }, 180_000);
+
+      afterAll(async () => {
+        await local?.stop();
+        if (work !== undefined) rmSync(work, { recursive: true, force: true });
+      });
+
+      it("records its own release's engine and Pot profile", async () => {
+        const pots = [
+          { pot: local.legacy!.fixedPot!, kind: "private-fixed-router" },
+          { pot: local.legacy!.sharedPot!, kind: "shared" },
+        ];
+        const recorded = join(work, "recorded");
+        for (const { pot } of pots) {
+          const imported = await sauceWith(
+            { potsDir: recorded },
+            ...["pot", "import", "--pot", pot, "--chain", "base", "--rpc-url", local.rpcUrl],
+          );
+          expect(imported.code).toBe(0);
+        }
+        const byPot = new Map(new PotStore(recorded).list().pots.map((r) => [r.pot, r]));
+        for (const { pot, kind } of pots) {
+          expect(byPot.get(pot)).toEqual(
+            expect.objectContaining({
+              pot,
+              kind,
+              engine: getAddress(row["v12-evm"].engine!),
+              potProfileHash: row["kitchen-evm"].potProfileHash!,
+              release: expect.objectContaining({ "v12-evm": from, "kitchen-evm": from }),
+            }),
+          );
+        }
+        // The installed release's profile differs, so a record that took it would contradict its release.
+        expect(row["kitchen-evm"].potProfileHash).not.toBe(
+          v12ReleaseSet()["kitchen-evm"].potProfileHash,
+        );
+      }, 180_000);
+    },
+  );
+}
