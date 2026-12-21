@@ -2274,12 +2274,14 @@ the newest release) to publish that number instead; it replaces only the number,
 to release, and the summary shows both. Releases from a `release/*` maintenance line are not
 supported: a real run is refused on any ref but `main`.
 
-**Release permissions.** Before merging the trusted publishing change, a package maintainer must
-confirm that npm trusts `eco-incorp/sauce`, `publish.yml`, and the `npm-publish` GitHub environment
-for direct `npm publish` and report whether npm disables token publishing for this package.
-Recheck the publisher before the first release. The publish command passes `--provenance`, so a
-version that cannot be attested fails before npm takes it. The first run confirms the OIDC exchange
-and that the version's attestation names this commit and workflow.
+**Release permissions.** A maintainer creates the npm trusted publisher (repository `eco-incorp/sauce`,
+workflow `publish.yml`, environment `npm-publish`, direct `npm publish`) within 48 hours before
+dispatching the first release from this workflow. npm expires an unvalidated entry 48 hours after
+creation; its first successful publish validates it, and a validated entry does not expire. If the
+entry is older than that and no publish has validated it, the maintainer deletes and recreates it.
+The maintainer reports whether npm disables token publishing for this package. The publish command
+passes `--provenance`, so a version that cannot be attested fails before npm takes it. The first run
+confirms the OIDC exchange and that the version's attestation names this commit and workflow.
 
 The `npm-publish` environment has one deployment branch rule, `main`. The plan job rejects real
 releases from other refs. The npm trusted publisher's environment field must be exactly `npm-publish`:
