@@ -128,7 +128,8 @@ which the SDK exports as `@eco-incorp/sauce/compiler`.
 
 ### SauceScript
 
-No language change.
+- **Removed** (EVM): Ronin (chain id 2020), shut down on 2026-12-21, and with it the `Ronin`
+  chain name. A program can no longer be compiled for it.
 
 ### The `sauce` command and the MCP server
 
@@ -173,6 +174,9 @@ No language change.
 - **Changed (Solana):** `SolanaTestChain.run` and `simulate` budget swaps in the same order as the
   command and reserve compute for each Phoenix and Meteora DLMM swap. Near the compute cap, a
   cook may hold or skip different pools than it did in 1.2.1.
+
+**Also breaking:** the package root no longer exports `Ronin`, and the `sauce` command and the MCP
+server no longer accept `ronin` or `2020` as a chain.
 
 ## SDK 1.2.1 — 2026-12-11
 
