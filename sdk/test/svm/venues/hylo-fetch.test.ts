@@ -24,11 +24,12 @@ const fixtures = loadFixtures(FIXTURES);
 
 // Byte offsets the redeem reads (the adapter's module header), and the pyth price word.
 const PAIR_VIRTUAL_SUPPLY = 36;
+const PYTH_PRICE = 73;
+const PYTH_CONF = 81;
 const PAIR_PAR_TOLERANCE_EXP = 54;
 const PAIR_REDEEM_FEE_EXP = 63;
 const PAIR_RESERVE_FLOOR_EXP = 90;
 const VAULT_AMOUNT = 64;
-const PYTH_PRICE = 73;
 const HUGE = 1_000_000_000_000_000n;
 const FLOOR = 300_000_000_000n;
 
@@ -138,7 +139,10 @@ describe("hylo redeem against the live pair (slot 484279770)", () => {
     const cap = hyloRedeemCapacity(liveStateFrom(state), (await redeemCfg()).priceScale);
     expect(cap).toBe(1_002_004_009n);
     expect(hyloRedeemOut(liveStateFrom(state), cap)).toBe(1_000_000_000n);
-    expect(hyloRedeemOut(liveStateFrom(state), cap + 1n)).toBeGreaterThan(1_000_000_000n);
+    // One input past the capacity pays one base unit past the virtual supply: the boundary is the
+    // capacity, and the mirror refuses it (quote zero) rather than paying the capacity's amount.
+    expect(hyloRedeemOut(liveStateFrom(state), cap + 1n)).toBe(1_000_000_001n);
+    expect(hylo.referenceQuote(await redeemCfg(), state, cap + 1n, 0n)).toBe(0n);
   });
 
   it.each([
@@ -165,16 +169,6 @@ describe("hylo redeem against the live pair (slot 484279770)", () => {
     expect(hylo.referenceQuote(cfg, state, cap, 0n)).toBe((cap * 9_980n) / 10_000n);
   });
 
-  it("quotes the redeem at the capacity for any larger input, never more than the vault pays", async () => {
-    const state = withRoomyLiquidity(base, 400_000_000_000n);
-    const cfg = await redeemCfg();
-    const cap = hyloRedeemCapacity(liveStateFrom(state), cfg.priceScale);
-    expect(hylo.referenceQuote(cfg, state, cap + 1_000_000n, 0n)).toBe(
-      hyloRedeemOut(liveStateFrom(state), cap),
-    );
-    expect(hyloRedeemOut(liveStateFrom(state), cap)).toBeLessThanOrEqual(100_000_000_000n);
-  });
-
   it("pays the redeem inside the par band, edges included, and refuses it outside, on each side", async () => {
     const cfg = await redeemCfg();
     const roomy = withRoomyLiquidity(base, 400_000_000_000n);
@@ -186,6 +180,37 @@ describe("hylo redeem against the live pair (slot 484279770)", () => {
     // One raw unit (10 N9) further out is refused, as the program refuses (ParToleranceExceeded).
     expect(quotable(99_899_999n)).toBe(false);
     expect(quotable(100_100_001n)).toBe(false);
+  });
+
+  it("refuses the redeem when the oracle's confidence exceeds its tolerance, at the measured edge", async () => {
+    // Measured on the new ELF: confRaw 149966 paid, 149967 refused (13011). The rule is
+    // conf * 1e9 <= tolerance * price, with the tolerance 1500000 and the price raw 99977910.
+    const cfg = await redeemCfg();
+    const withConf = (confRaw: bigint): AccountBytesMap =>
+      withU64(withRoomyLiquidity(base, 400_000_000_000n), USDC_USD_PYTH_FEED, PYTH_CONF, confRaw);
+    expect(hylo.referenceQuote(cfg, withConf(149_966n), 1_000_000n, 0n)).toBe(998_000n);
+    expect(hylo.referenceQuote(cfg, withConf(149_967n), 1_000_000n, 0n)).toBe(0n);
+  });
+
+  it("quotes zero above the capacity, so a route never selects a redeem the program would revert", async () => {
+    const state = withRoomyLiquidity(base, 400_000_000_000n);
+    const cfg = await redeemCfg();
+    const cap = hyloRedeemCapacity(liveStateFrom(state), cfg.priceScale);
+    expect(hylo.referenceQuote(cfg, state, cap, 0n)).toBeGreaterThan(0n);
+    expect(hylo.referenceQuote(cfg, state, cap + 1n, 0n)).toBe(0n);
+  });
+
+  it("quotes zero for a price above par while the vault sits below its floor", async () => {
+    const state = withU64(
+      withU64(base, USDC_PAIR_ACCOUNT, PAIR_VIRTUAL_SUPPLY, HUGE),
+      USDC_COLLATERAL_VAULT,
+      VAULT_AMOUNT,
+      FLOOR - 1n,
+    );
+    const priced = withU64(state, USDC_USD_PYTH_FEED, PYTH_PRICE, 100_100_000n);
+    const cfg = await redeemCfg();
+    expect(hylo.referenceQuote(cfg, priced, 1n, 0n)).toBe(0n);
+    expect(hyloRedeemCapacity(liveStateFrom(priced), cfg.priceScale)).toBe(0n);
   });
 
   it("keeps the mint's price and fee: the price's lower confidence bound at a zero fee", async () => {

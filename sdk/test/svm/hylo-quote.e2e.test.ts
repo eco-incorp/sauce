@@ -42,6 +42,7 @@ const PAIR_VIRTUAL_SUPPLY = 36;
 const PAIR_RESERVE_FLOOR_EXP = 90;
 const VAULT_AMOUNT = 64;
 const PYTH_PRICE = 73;
+const PYTH_CONF = 81;
 
 const setU64 = (data: Uint8Array, offset: number, value: bigint): void => {
   new DataView(data.buffer).setBigUint64(offset, value, true);
@@ -75,7 +76,7 @@ describeSvm("hylo emitQuote, executed on the engine", () => {
    */
   const scenario = (
     vault: bigint,
-    options: { virtualSupply?: bigint; floorExpByte?: number; price?: bigint } = {},
+    options: { virtualSupply?: bigint; floorExpByte?: number; price?: bigint; conf?: bigint } = {},
   ): AccountBytesMap => {
     const pair = setAccount(USDC_PAIR_ACCOUNT, (data) => {
       if (options.virtualSupply !== undefined)
@@ -87,6 +88,7 @@ describeSvm("hylo emitQuote, executed on the engine", () => {
     );
     const pyth = setAccount(USDC_USD_PYTH_FEED, (data) => {
       if (options.price !== undefined) setU64(data, PYTH_PRICE, options.price);
+      if (options.conf !== undefined) setU64(data, PYTH_CONF, options.conf);
     });
     return {
       ...fixtureBytesMap(fixtures),
@@ -141,9 +143,9 @@ describeSvm("hylo emitQuote, executed on the engine", () => {
     const atCap = await executed(cfg, cap);
     expect(atCap).toBeGreaterThan(0n);
     expect(atCap).toBe(mirror(cfg, state, cap));
-    // Above the capacity the fragment saturates at the capacity's quote, as the mirror does.
-    expect(await executed(cfg, cap + 1n)).toBe(atCap);
-    expect(await executed(cfg, cap + 1n)).toBe(mirror(cfg, state, cap + 1n));
+    // Above the capacity the fragment quotes zero, as the mirror does.
+    expect(await executed(cfg, cap + 1n)).toBe(0n);
+    expect(mirror(cfg, state, cap + 1n)).toBe(0n);
   });
 
   it("quotes the redeem at zero at the floor and below it", async () => {
@@ -170,6 +172,33 @@ describeSvm("hylo emitQuote, executed on the engine", () => {
     const outside = scenario(400_000_000_000n, { virtualSupply: HUGE, price: 99_899_999n });
     expect(await executed(cfg, 1_000_000n)).toBe(0n);
     expect(mirror(cfg, outside, 1_000_000n)).toBe(0n);
+  });
+
+  it("quotes zero above the capacity on the engine, where the program refuses the redeem", async () => {
+    const state = scenario(400_000_000_000n, { virtualSupply: HUGE });
+    const cfg = await configOf("bToA");
+    const cap = hyloRedeemCapacity(liveStateFrom(state), cfg.priceScale);
+    expect(await executed(cfg, cap)).toBe(mirror(cfg, state, cap));
+    expect(await executed(cfg, cap)).toBeGreaterThan(0n);
+    expect(await executed(cfg, cap + 1n)).toBe(0n);
+    expect(mirror(cfg, state, cap + 1n)).toBe(0n);
+  });
+
+  it("refuses the redeem on the engine when the oracle's confidence exceeds its tolerance", async () => {
+    const cfg = await configOf("bToA");
+    const at = scenario(400_000_000_000n, { virtualSupply: HUGE, conf: 149_966n });
+    expect(await executed(cfg, 1_000_000n)).toBe(998_000n);
+    expect(mirror(cfg, at, 1_000_000n)).toBe(998_000n);
+    const over = scenario(400_000_000_000n, { virtualSupply: HUGE, conf: 149_967n });
+    expect(await executed(cfg, 1_000_000n)).toBe(0n);
+    expect(mirror(cfg, over, 1_000_000n)).toBe(0n);
+  });
+
+  it("quotes zero above par while the vault sits below its floor, as the program refuses", async () => {
+    const cfg = await configOf("bToA");
+    const state = scenario(FLOOR - 1n, { virtualSupply: HUGE, price: 100_100_000n });
+    expect(await executed(cfg, 1n)).toBe(0n);
+    expect(mirror(cfg, state, 1n)).toBe(0n);
   });
 
   it("quotes the redeem at zero when the floor's exponent is not -6", async () => {

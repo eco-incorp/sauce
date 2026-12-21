@@ -87,15 +87,18 @@
  *   fee, D — lets this port use ONLY the floored `Math.mulDiv` intrinsic the
  *   SVM codegen exposes, with no separate ceil primitive.)
  *
- *   REDEEM (bToA, hyUSD amount x, 6dp -> USDC, 6dp), measured on the new image (see
- *   hylo.test.ts and hylo-quote.e2e.test.ts): the redeem charges `redeem_fee` (UsdcPair
- *   bytes 55..63, 20 bps), not the mint fee, and inside the par band it pays the remainder
- *   out at PAR, one base unit for one, CLAMPED at the capacity (see CAPACITY below) first:
+ *   REDEEM (bToA, hyUSD amount x, 6dp -> USDC, 6dp), measured on the upgraded program's ELF
+ *   (sha256 a201e7c8…) with the live fixture accounts at slot 484279770: the redeem charges
+ *   `redeem_fee` (UsdcPair bytes 55..63, 20 bps), not the mint fee, and inside the par band it
+ *   pays the remainder out at PAR, one base unit for one:
  *     remainN6  = floor(x * (10000-redeemFee) / 10000)     // FeeExtract
  *     out       = remainN6                                 // par: no price in the payout
- *   Outside the par band the program refuses (ParToleranceExceeded, 13115), so the quote is
- *   0. The band is |priceRaw * priceScale - 1e9| <= parTolerance (UsdcPair bytes 46..54, N9,
- *   exponent -9), both edges measured.
+ *   The redeem is refused (quote 0) outside the par band (ParToleranceExceeded, 13115), when
+ *   the oracle's confidence exceeds its tolerance (measured: confRaw 149966 paid, 149967 refused
+ *   with 13011), below the reserve floor, and for any input above the capacity (see CAPACITY).
+ *   The band is |priceRaw * priceScale - 1e9| <= parTolerance (UsdcPair bytes 46..54, N9,
+ *   exponent -9); the edge at one tolerance is measured inside (paid), and one raw unit past it
+ *   is measured refused, on both sides.
  *
  *   The MINT prices at priceLowerN9 = (priceRaw - confRaw) * priceScale (`PriceRange::from_conf`),
  *   using the LIVE price/conf
@@ -110,9 +113,9 @@
  * underflows past it) and the vault's balance less the reserve floor (`UsdcReserveBelowMinimum`
  * past it). The largest such `x` is `maxInForRemainingCap(payable, fee) = floor(((payable+1)*D -
  * 1) / (D-fee))`, from the integer identity `floor(y/D) <= W  <=>  y < (W+1)*D`. The capacity is
- * zero wherever the program refuses (see hyloRedeemCapacity). It is an exact clamp, not a
- * tolerance: the fragment computes the same capacity on chain and clamps its literal input to it,
- * so a redeem above it quotes what the cap pays and never more than the program would.
+ * zero wherever the program refuses (see hyloRedeemCapacity). The fragment computes the same
+ * capacity on chain and quotes zero for any input above it, so a route never selects a redeem the
+ * program would revert; the swap's own amount is the caller's, and the quote gates it.
  *
  * PDA DERIVATION (all fixed, no RPC needed to compute — only to READ their
  * data): `hylo` = PDA(["hylo"]); `usdc_pair` = PDA(["usdc_pair"]);
@@ -205,6 +208,10 @@ const OFF_ORACLE_INTERVAL_SECS = 19; // u64
 const OFF_ORACLE_CONF_TOLERANCE_BITS = 27; // UFixValue64 { bits @27..35, exp @35 } — always -9 (N9)
 const OFF_VIRTUAL_STABLECOIN_SUPPLY_BITS = 36; // UFixValue64 { bits @36..44, exp @44 } — always -6 (N6)
 const OFF_USDC_PAIR_PAUSED = 45;
+/** UFixValue64 { bits @27..35, exp @35 } — the oracle's confidence tolerance (N9). */
+const OFF_CONF_TOLERANCE_EXP = 35;
+/** -9 as an i8: the confidence tolerance's exponent. */
+const CONF_TOLERANCE_EXP_BYTE = 0xf7;
 /**
  * The redeem's reserve floor: a UFixValue64 the USDC vault must stay at or above after a redeem.
  * The on-chain IDL names bytes 82..173 `_reserved`, but the program's redeem reads 82..90 as this
@@ -440,6 +447,8 @@ export interface HyloLiveState {
   redeemFeeExpByte: number;
   parToleranceBits: bigint; // N9, the par band's half-width
   parToleranceExpByte: number;
+  confToleranceBits: bigint; // N9, the oracle's confidence tolerance (conf * 1e9 <= tolerance * price)
+  confToleranceExpByte: number;
 }
 
 export function liveStateFrom(state: AccountBytesMap): HyloLiveState {
@@ -461,6 +470,8 @@ export function liveStateFrom(state: AccountBytesMap): HyloLiveState {
     redeemFeeExpByte: Number(readUintLE(pair, OFF_REDEEM_FEE_EXP, 1)),
     parToleranceBits: readUintLE(pair, OFF_PAR_TOLERANCE_BITS, 8),
     parToleranceExpByte: Number(readUintLE(pair, OFF_PAR_TOLERANCE_EXP, 1)),
+    confToleranceBits: readUintLE(pair, OFF_ORACLE_CONF_TOLERANCE_BITS, 8),
+    confToleranceExpByte: Number(readUintLE(pair, OFF_CONF_TOLERANCE_EXP, 1)),
   };
 }
 
@@ -492,7 +503,10 @@ export function hyloRedeemCapacity(live: HyloLiveState, priceScale: bigint): big
     reserveFloorExpByte,
     parToleranceBits,
     parToleranceExpByte,
+    confToleranceBits,
+    confToleranceExpByte,
     priceRaw,
+    confRaw,
     vsupply,
     vaultBalance,
   } = live;
@@ -500,9 +514,12 @@ export function hyloRedeemCapacity(live: HyloLiveState, priceScale: bigint): big
   if (redeemFeeExpByte !== REDEEM_FEE_EXP_BYTE) return 0n;
   if (reserveFloorExpByte !== RESERVE_FLOOR_EXP_BYTE) return 0n;
   if (parToleranceExpByte !== PAR_TOLERANCE_EXP_BYTE) return 0n;
+  if (confToleranceExpByte !== CONF_TOLERANCE_EXP_BYTE) return 0n;
   const priceN9 = priceRaw * priceScale;
   const distance = priceN9 > N9_ONE ? priceN9 - N9_ONE : N9_ONE - priceN9;
   if (distance > parToleranceBits) return 0n;
+  // The oracle's confidence must stay within its tolerance (measured: confRaw 149967 refused, 149966 paid).
+  if (confRaw * N9_ONE > confToleranceBits * priceRaw) return 0n;
   // The program refuses below the floor even a redeem that pays nothing (measured: vault 1, input 1).
   if (vaultBalance < reserveFloorBits) return 0n;
   const spendable = vaultBalance - reserveFloorBits;
@@ -578,6 +595,8 @@ function readLines(c: HyloPoolConfig, p: string): string[] {
       `  const ${p}rfeeExp = svm.sload(${pair}, ${OFF_REDEEM_FEE_EXP}, 1).toLe();`,
       `  const ${p}parBits = svm.sload(${pair}, ${OFF_PAR_TOLERANCE_BITS}, 8).toLe();`,
       `  const ${p}parExp = svm.sload(${pair}, ${OFF_PAR_TOLERANCE_EXP}, 1).toLe();`,
+      `  const ${p}confTol = svm.sload(${pair}, ${OFF_ORACLE_CONF_TOLERANCE_BITS}, 8).toLe();`,
+      `  const ${p}confTolExp = svm.sload(${pair}, ${OFF_CONF_TOLERANCE_EXP}, 1).toLe();`,
     );
   }
   return lines;
@@ -610,14 +629,12 @@ function arithmeticLines(
     `  let ${tmp}dist = 0;`,
     `  if (${tmp}priceN9 > 1000000000) { ${tmp}dist = ${tmp}priceN9 - 1000000000; }`,
     `  if (${tmp}priceN9 <= 1000000000) { ${tmp}dist = 1000000000 - ${tmp}priceN9; }`,
-    `  if (${x} > 0 && ${p}rfee < 10000 && ${p}rfeeExp == ${REDEEM_FEE_EXP_BYTE} && ${p}floorExp == ${RESERVE_FLOOR_EXP_BYTE} && ${p}parExp == ${PAR_TOLERANCE_EXP_BYTE} && ${tmp}dist <= ${p}parBits && ${p}vault >= ${p}floor) {`,
+    `  if (${x} > 0 && ${p}rfee < 10000 && ${p}rfeeExp == ${REDEEM_FEE_EXP_BYTE} && ${p}floorExp == ${RESERVE_FLOOR_EXP_BYTE} && ${p}parExp == ${PAR_TOLERANCE_EXP_BYTE} && ${p}confTolExp == ${CONF_TOLERANCE_EXP_BYTE} && ${tmp}dist <= ${p}parBits && ${p}conf * 1000000000 <= ${p}confTol * ${p}price && ${p}vault >= ${p}floor) {`,
     `    const ${tmp}spendable = ${p}vault - ${p}floor;`,
     `    let ${tmp}payable = ${p}vsupply;`,
     `    if (${tmp}spendable < ${p}vsupply) { ${tmp}payable = ${tmp}spendable; }`,
     `    const ${tmp}cap = ((${tmp}payable + 1) * 10000 - 1) / (10000 - ${p}rfee);`,
-    `    let ${tmp}xc = ${x};`,
-    `    if (${x} > ${tmp}cap) { ${tmp}xc = ${tmp}cap; }`,
-    `    ${outVar} = Math.mulDiv(${tmp}xc, 10000 - ${p}rfee, 10000);`,
+    `    if (${x} <= ${tmp}cap) { ${outVar} = Math.mulDiv(${x}, 10000 - ${p}rfee, 10000); }`,
     "  }",
   ];
 }
@@ -695,7 +712,8 @@ function referenceQuote(cfg: PoolConfig, state: AccountBytesMap, amountIn: bigin
   const live = liveStateFrom(state);
   if (c.direction === "aToB") return hyloMintOut(live, c.priceScale, amountIn);
   const cap = hyloRedeemCapacity(live, c.priceScale);
-  return hyloRedeemOut(live, amountIn > cap ? cap : amountIn);
+  // Above the capacity the program refuses the redeem, so the quote is zero, not the capacity's payout.
+  return amountIn > cap ? 0n : hyloRedeemOut(live, amountIn);
 }
 
 export const hylo: SvmVenueAdapter = {
