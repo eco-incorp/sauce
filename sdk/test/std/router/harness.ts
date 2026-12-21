@@ -284,6 +284,17 @@ export const svmProgramCalling = (
   );
 };
 
+/** The same entry as `svmProgramCalling`, with no swap. */
+export function svmProgramCallingNothing(
+  name: string,
+  more = 0,
+  baked: Readonly<Record<string, string>> = {},
+): string {
+  return svmProgramCalling(name, more, baked)
+    .replace(/^import [^\n]*\n/, "")
+    .replace(/\): Uint256 \{\n[\s\S]*$/, "): Uint256 {\n  return 0;\n}\n");
+}
+
 /**
  * The SVM arm's exact-input venues with a slot, by the base name of their three functions
  * (`<venue>`, `<venue>Cpi`, `<venue>Data`), with the number of accounts each one's slot takes.

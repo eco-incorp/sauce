@@ -267,15 +267,27 @@ data) is refused, as it cannot pay. LiteSVM is installed the first time it is ne
 #### Swaps and compute
 
 A program that swaps at a price through the venue namespaces (`Orca.Whirlpool.swap(…)`) has each
-pool's walk worked out before the cook, to lower the risk that one runs the cook out of compute
-units: `simulate`, `run` and `tx` read each pool's tick arrays and work out how far each may walk,
-the pool buying the most per unit first, and a pool held short of its limit or skipped, or walked
-on into the furthest tick array its slot gives, is compiled to its swap's Stopped form
-([compute](../concepts/solana-model.md#compute)). Each prints a line for a pool held or skipped,
-and `--json` gives every pool's in `computeStops`, with `deepTick` for a walk on. `tx` takes them
-from a table of each venue's costs alone, so the cook it builds can differ from the one `simulate`
-reports; `simulate` and `run` check them in a simulation first, and tighten them if the cook would
-still run out. A price that moves between building the cook and landing it can still run it out.
+pool's walk worked out before the cook. `simulate`, `run` and `tx` reserve Crema's scan and budget
+the walks in rank order, starting with the pool that buys the most per compute unit. A higher-ranked
+swap can fill where it would otherwise be skipped. A pool that cannot trade now or that the cook
+cannot afford is held to the skip stop. Its price coming back before the cook lands cannot make
+it trade. Other price changes can still increase the cost of a cook.
+
+Each command reports pools it held or skipped. JSON (`sauce tx` by default, `--json` for
+`simulate` or `run`) gives every pool's estimate in `computeStops`, with `deepTick` for a walk into
+the furthest tick array. `computeAllocation` is `ranked`, `reserved` when the ranked plan reverts
+for a reason other than compute and the per-swap reservation passes simulation, or `unchecked`
+with `computeAllocationReason` explaining why the check did not run. Both plans are simulated on
+one snapshot of the cook's accounts with the same setup facts, read once. The comparison does not
+install the local simulator.
+If the local simulator is unavailable, `tx` can return an unchecked estimate and `run` can use
+the cluster's simulation before sending, but `run` stops if the ranked plan already reverted
+and the fallback could not be checked. RPC and release-check errors stop the command.
+
+`tx` takes its budget from the cost table, so the cook it builds can differ from the one `simulate`
+reports. A Phoenix order's units are estimated: one that matches many resting orders can use more.
+`sauce simulate` and `sauce run` measure what a cook really spends and tighten the stops if it
+would still run out of compute units. See [compute](../concepts/solana-model.md#compute).
 
 ### Running on Solana
 
