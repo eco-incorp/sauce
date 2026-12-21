@@ -2282,9 +2282,13 @@ version that cannot be attested fails before npm takes it. The first run confirm
 and that the version's attestation names this commit and workflow.
 
 The `npm-publish` environment has one deployment branch rule, `main`. The plan job rejects real
-releases from other refs. The publish job uses `id-token: write` to authenticate to npm. The separate
-GitHub release job holds `contents: write` and has no npm publishing permission. There is no tag
-ruleset protecting `refs/tags/v*` from being moved or deleted.
+releases from other refs. The npm trusted publisher's environment field must be exactly `npm-publish`:
+npm matches the repository, the workflow file and the environment name, not the git ref, so that
+field is what applies the `main` rule. The `npm-publish` environment must keep exactly one branch
+policy, `main`, and must not be deleted or renamed, because GitHub creates a missing environment with
+no protection rules when a workflow names it. The publish job uses `id-token: write` to authenticate
+to npm. The separate GitHub release job holds `contents: write` and has no npm publishing
+permission. There is no tag ruleset protecting `refs/tags/v*` from being moved or deleted.
 
 If upload fails with an authentication error, check the npm trusted publisher settings first:
 a failed OIDC exchange may surface only as an upload failure. Confirm the version is absent
