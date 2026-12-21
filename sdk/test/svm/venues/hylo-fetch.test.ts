@@ -32,6 +32,9 @@ const PAIR_RESERVE_FLOOR_EXP = 90;
 const VAULT_AMOUNT = 64;
 const HUGE = 1_000_000_000_000_000n;
 const FLOOR = 300_000_000_000n;
+// The USDC/USD feed's price scale (exponent -8). The redeem pays at par and ignores it; the export
+// takes it, so the tests pass the feed's own.
+const PRICE_SCALE = 10n;
 
 const copyOf = (state: AccountBytesMap, address: string): Uint8Array => {
   const bytes = state[address];
@@ -110,8 +113,8 @@ describe("hylo redeem against the live pair (slot 484279770)", () => {
       const state = withRoomyLiquidity(base, FLOOR + headroom);
       const cap = hyloRedeemCapacity(liveStateFrom(state), (await redeemCfg()).priceScale);
       expect(cap).toBeGreaterThan(0n);
-      expect(hyloRedeemOut(liveStateFrom(state), cap)).toBeLessThanOrEqual(headroom);
-      expect(hyloRedeemOut(liveStateFrom(state), cap + 1n)).toBeGreaterThan(headroom);
+      expect(hyloRedeemOut(liveStateFrom(state), PRICE_SCALE, cap)).toBeLessThanOrEqual(headroom);
+      expect(hyloRedeemOut(liveStateFrom(state), PRICE_SCALE, cap + 1n)).toBeGreaterThan(headroom);
     },
   );
 
@@ -123,8 +126,8 @@ describe("hylo redeem against the live pair (slot 484279770)", () => {
     const atFloor = liveStateFrom(withRoomyLiquidity(base, FLOOR));
     const cap = hyloRedeemCapacity(atFloor, scale);
     expect(cap).toBe(1n);
-    expect(hyloRedeemOut(atFloor, cap)).toBe(0n);
-    expect(hyloRedeemOut(atFloor, cap + 1n)).toBeGreaterThan(0n);
+    expect(hyloRedeemOut(atFloor, PRICE_SCALE, cap)).toBe(0n);
+    expect(hyloRedeemOut(atFloor, PRICE_SCALE, cap + 1n)).toBeGreaterThan(0n);
   });
 
   it("keeps the virtual supply as a cap when it is below the vault's headroom", async () => {
@@ -138,10 +141,10 @@ describe("hylo redeem against the live pair (slot 484279770)", () => {
     );
     const cap = hyloRedeemCapacity(liveStateFrom(state), (await redeemCfg()).priceScale);
     expect(cap).toBe(1_002_004_009n);
-    expect(hyloRedeemOut(liveStateFrom(state), cap)).toBe(1_000_000_000n);
+    expect(hyloRedeemOut(liveStateFrom(state), PRICE_SCALE, cap)).toBe(1_000_000_000n);
     // One input past the capacity pays one base unit past the virtual supply: the boundary is the
     // capacity, and the mirror refuses it (quote zero) rather than paying the capacity's amount.
-    expect(hyloRedeemOut(liveStateFrom(state), cap + 1n)).toBe(1_000_000_001n);
+    expect(hyloRedeemOut(liveStateFrom(state), PRICE_SCALE, cap + 1n)).toBe(1_000_000_001n);
     expect(hylo.referenceQuote(await redeemCfg(), state, cap + 1n, 0n)).toBe(0n);
   });
 
