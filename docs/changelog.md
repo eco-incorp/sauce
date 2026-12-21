@@ -167,6 +167,9 @@ No language change.
   `unbounded` gains `least`, and `SvmComputeStop` gains `idle`. `routes.CompiledSauceProgram` gains
   `unheldRuns`, one entry per Phoenix or Meteora DLMM swap site: its account derivation and run
   count, or `null` when the program supplies the loop count at run time.
+- **Fixed (`@eco-incorp/sauce/svm`):** `raydiumLaunchlab.fetchPoolConfig` derives the platform and
+  creator fee vaults with the program's seeds, so LaunchLab swaps built from it work after
+  LaunchLab's 2026-12-21 program upgrade.
 
 ### The testing kit
 

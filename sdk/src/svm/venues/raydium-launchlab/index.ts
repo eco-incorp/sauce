@@ -123,8 +123,10 @@
  * `src/raydium/launchpad/instrument.ts`'s `buyExactInInstruction` — calling
  * with just the 15 named accounts fails live with Anchor custom error 6018
  * `NotEnoughRemainingAccounts`, reproduced directly): `system_program`, then
- * `platformClaimFeeVault` = PDA([platform_config, quote_mint], PROGRAM) and
- * `creatorClaimFeeVault` = PDA([creator, quote_mint], PROGRAM) — both
+ * `platformClaimFeeVault` = PDA(["platform_fee_vault_seed", platform_config, quote_mint], PROGRAM)
+ * and `creatorClaimFeeVault` = PDA(["creator_fee_vault_seed", creator, quote_mint], PROGRAM), the
+ * prefixes being the program's own UTF-8 seeds (the unprefixed derivation is refused since the
+ * program's 2026-12-21 upgrade) — both
  * writable, both lazily create-able by the ix itself when missing (observed
  * live: the sampled pool's creatorClaimFeeVault did not exist pre-trade and
  * the buy still succeeded). A `shareFeeReceiver` remaining account exists in
@@ -166,6 +168,9 @@ import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.
 import type { AccountLoader, OwnedAccountLoader, PoolConfig } from "../types.js";
 
 const SLUG = "raydium-launchlab" as const;
+/** The UTF-8 seed prefixes of the platform and creator fee vaults, as the program derives them. */
+const PLATFORM_FEE_VAULT_SEED = new TextEncoder().encode("platform_fee_vault_seed");
+const CREATOR_FEE_VAULT_SEED = new TextEncoder().encode("creator_fee_vault_seed");
 
 function address_(s: string): Address {
   return s as unknown as Address;
@@ -334,8 +339,8 @@ export const raydiumLaunchlab = {
     }
 
     const [platformVault, creatorVault] = await Promise.all([
-      pda([platformConfig, quoteMint], RAYDIUM_LAUNCHLAB_PROGRAM_ID),
-      pda([creator, quoteMint], RAYDIUM_LAUNCHLAB_PROGRAM_ID),
+      pda([PLATFORM_FEE_VAULT_SEED, platformConfig, quoteMint], RAYDIUM_LAUNCHLAB_PROGRAM_ID),
+      pda([CREATOR_FEE_VAULT_SEED, creator, quoteMint], RAYDIUM_LAUNCHLAB_PROGRAM_ID),
     ]);
 
     return {
