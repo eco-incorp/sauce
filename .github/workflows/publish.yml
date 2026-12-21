@@ -158,6 +158,9 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Nothing below runs git against the remote, and this job holds id-token: write.
+          persist-credentials: false
 
       # `anvil` is what the sdk build's engine e2e path needs; nothing here compiles contracts any
       # more, since the ABIs arrive as a pinned release asset.
