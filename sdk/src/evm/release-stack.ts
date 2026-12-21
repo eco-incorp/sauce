@@ -274,7 +274,7 @@ export async function upgradeReleaseStack(
   const running = slot === undefined ? undefined : getAddress(`0x${slot.slice(-40)}`);
   let kitchenImplementation = implementation;
   if (running !== implementation) {
-    kitchenImplementation = await create3(
+    kitchenImplementation = await ensure(
       clients,
       owner,
       factory,

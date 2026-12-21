@@ -540,6 +540,29 @@ const POT_FAMILY_CREATE3 = {
 const POT_FAMILY =
   SET["kitchen-evm"].potProxyInitCodeHash !== undefined ? POT_FAMILY_CREATE3 : POT_FAMILY_CREATE2;
 
+// A provenance gate authenticates the Kitchen's CREATE3 child without binding its Pot profile or
+// Router. The release pin opts in explicitly; missing manifest fields cannot relax a legacy gate.
+const bindsPotProfile = (row) => row["v12-evm"].authentication !== "provenance";
+const profileComponents = (row) =>
+  bindsPotProfile(row) ? ["v12-evm", "kitchen-evm"] : ["kitchen-evm"];
+
+function gateMatchesProfile(row, gate) {
+  const authentication = row["v12-evm"].authentication;
+  if (gate?.authentication !== authentication) return false;
+  if (authentication === "provenance") {
+    return gate.fixedRouter === undefined && gate.potProfileHash === undefined;
+  }
+  if (authentication !== undefined) return false;
+
+  const kitchen = row["kitchen-evm"];
+  return (
+    typeof gate?.fixedRouter === "string" &&
+    gate.fixedRouter.toLowerCase() === kitchen.fixedRouter?.toLowerCase() &&
+    typeof gate.potProfileHash === "string" &&
+    gate.potProfileHash.toLowerCase() === kitchen.potProfileHash?.toLowerCase()
+  );
+}
+
 // ---------------------------------------------------------------------------
 // A ROW THAT IS NOT RELEASED YET: report what to paste, and write nothing. An unpinned engine is not
 // one to run, and keeping the previous row's artifacts on disk would pair them with a compiler they
@@ -1027,15 +1050,11 @@ function syncFromPublicPackage() {
             same(deployments.evm?.pot?.potProxyInitCodeHash, kitchenPin.potProxyInitCodeHash) &&
             same(gate.potProxyInitCodeHash, kitchenPin.potProxyInitCodeHash) &&
             same(deployments.evm?.pot?.potProfileHash, kitchenPin.potProfileHash) &&
-            same(gate.potProfileHash, kitchenPin.potProfileHash) &&
             same(deployments.evm?.pot?.fixedRouter, kitchenPin.fixedRouter) &&
             same(deployments.evm?.pot?.initCodeHash, gate.potInitCodeHash) &&
             same(gate.potInitCodeHash, keccak256(parse(derived.V12Pot).bytecode)),
-          // …and what the private path holds a CREATE3 row's whole stack to: the Router the Kitchen
-          // names and the engine's gate carries, the scheme of both, and who deploys the Pot.
-          Router:
-            same(contracts.router?.address, kitchenPin.fixedRouter) &&
-            same(gate.fixedRouter, kitchenPin.fixedRouter),
+          Router: same(contracts.router?.address, kitchenPin.fixedRouter),
+          "Engine gate profile": gateMatchesProfile(SET, gate),
           "CREATE3 scheme":
             gate.scheme === "create3" &&
             deployments.evm?.pot?.scheme === "create3" &&
@@ -1364,9 +1383,13 @@ try {
           kitchen: manifest.gate.kitchen,
           potInitCodeHash: POT_CREATION_HASH,
           scheme: "create3",
-          fixedRouter: manifest.gate.fixedRouter,
           potProxyInitCodeHash: manifest.gate.potProxyInitCodeHash,
-          potProfileHash: manifest.gate.potProfileHash,
+          ...(bindsPotProfile(SET)
+            ? {
+                fixedRouter: manifest.gate.fixedRouter,
+                potProfileHash: manifest.gate.potProfileHash,
+              }
+            : { authentication: manifest.gate.authentication }),
         }
       : {
           kitchen: manifest.gate?.kitchen,
@@ -1463,13 +1486,10 @@ try {
   // …and the Pot identity the kitchen release mints under must be the one the engine gates on: a
   // Kitchen upgrade that moves it orphans every Pot it mints from this engine.
   if (create3) {
-    for (const field of ["potProxyInitCodeHash", "potProfileHash"]) {
-      const gated = engineManifest.gate?.[field];
-      if (gated !== deployments.evm.pot[field]) {
-        throw new Error(
-          `kitchen-evm Pot ${field} ${deployments.evm.pot[field]} != engine gate ${field} ${gated}`,
-        );
-      }
+    if (engineManifest.gate?.potProxyInitCodeHash !== deployments.evm.pot.potProxyInitCodeHash) {
+      throw new Error(
+        "released engine gate does not match the Kitchen's CREATE3 proxy init-code hash",
+      );
     }
   } else {
     const gateHash = engineManifest.gate?.potInitCodeHash;
@@ -1508,8 +1528,7 @@ try {
       );
     }
   }
-  // A CREATE3 row holds the release's whole stack to the row: the Router, the Pot scheme and
-  // profile, the engine's gate, and both pot-profile.json files (each pinned by digest).
+  // Validate the Kitchen's own Router and profile even when the engine does not bind them.
   if (create3) {
     const pin = SET["kitchen-evm"];
     if (
@@ -1519,7 +1538,9 @@ try {
       kitchenEvm.pot.fixedRouter !== pin.fixedRouter ||
       kitchenEvm.pot.potProxyInitCodeHash !== pin.potProxyInitCodeHash ||
       kitchenEvm.pot.potProfileHash !== pin.potProfileHash ||
-      SET["v12-evm"].assets["pot-profile.json"] !== pin.assets["pot-profile.json"]
+      (bindsPotProfile(SET)
+        ? SET["v12-evm"].assets["pot-profile.json"] !== pin.assets["pot-profile.json"]
+        : SET["v12-evm"].assets["pot-profile.json"] !== undefined)
     ) {
       throw new Error("released CREATE3 stack identities do not match releases.json");
     }
@@ -1527,13 +1548,11 @@ try {
     if (
       gated?.scheme !== kitchenEvm.pot.scheme ||
       gated.kitchen !== pin.kitchen ||
-      gated.fixedRouter !== pin.fixedRouter ||
-      gated.potProxyInitCodeHash !== pin.potProxyInitCodeHash ||
-      gated.potProfileHash !== pin.potProfileHash
+      !gateMatchesProfile(SET, gated)
     ) {
       throw new Error("released engine gate does not match the Kitchen's CREATE3 profile");
     }
-    for (const component of ["v12-evm", "kitchen-evm"]) {
+    for (const component of profileComponents(SET)) {
       const tag = `${component}-v${SET[component].version}`;
       const profile = JSON.parse(
         readFileSync(
@@ -1730,7 +1749,9 @@ function legacyFromRawAssets(row) {
   const svm = parse(raw("v12-svm", "addresses.json"));
   const kitchenSvm = parse(raw("kitchen-svm", "addresses.json"));
   const abis = parse(raw("kitchen-evm", "abis.json")).contracts ?? {};
-  const profiles = ["v12-evm", "kitchen-evm"].map((c) => parse(raw(c, "pot-profile.json")));
+  const profiles = profileComponents(row).map((component) =>
+    parse(raw(component, "pot-profile.json")),
+  );
   const pin = row["kitchen-evm"];
   const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
   const potCreationHash = keccak256(abis.Pot?.bytecode ?? "0x");
@@ -1781,9 +1802,10 @@ function legacyFromRawAssets(row) {
       kitchen: pin.kitchen,
       potInitCodeHash: potCreationHash,
       scheme: "create3",
-      fixedRouter: pin.fixedRouter,
       potProxyInitCodeHash: pin.potProxyInitCodeHash,
-      potProfileHash: pin.potProfileHash,
+      ...(bindsPotProfile(row)
+        ? { fixedRouter: pin.fixedRouter, potProfileHash: pin.potProfileHash }
+        : { authentication: row["v12-evm"].authentication }),
     }),
   );
   files.set(

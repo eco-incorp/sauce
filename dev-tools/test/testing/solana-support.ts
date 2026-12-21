@@ -14,8 +14,10 @@ import {
   deriveExecutionFeeConfigPda,
   svmEnginePath,
   svmKitchenPath,
+  v12SvmEngineProgramId,
   v12SvmKitchenProgramId,
 } from "../../src/testing/sdk.js";
+import { deriveProgramDataPda } from "../../../sdk/dist/svm/index.js";
 import type { ReplayedState } from "./support.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -186,27 +188,32 @@ type Served = { owner: string; data: Buffer; lamports?: bigint; executable?: boo
  * `test/svm/fixtures/token-2022`, the Kitchen's fee config at mainnet's fee, and the clock, rent and
  * epoch schedule at the venue dump's slot. What a fork records from it is mainnet's own accounts.
  */
-export async function pinnedCluster(): Promise<{
+export async function pinnedCluster({ withSauce = false } = {}): Promise<{
   readonly url: string;
   readonly methods: Map<string, number>;
   close(): Promise<void>;
 }> {
   const accounts: Record<string, Served> = {};
-  for (const program of venues.programs) {
+  const holdProgram = (id: string, dataAddress: string, slot: bigint, elf: Buffer) => {
     const programData = Buffer.alloc(45);
     programData.writeUInt32LE(3, 0);
-    programData.writeBigUInt64LE(BigInt(program.lastDeploySlot), 4);
-    accounts[program.programData] = {
+    programData.writeBigUInt64LE(slot, 4);
+    accounts[dataAddress] = {
       owner: UPGRADEABLE_LOADER,
-      data: Buffer.concat([
-        programData,
-        gunzipSync(readFileSync(join(VENUE_PROGRAMS, program.file))),
-      ]),
+      data: Buffer.concat([programData, elf]),
     };
     const account = Buffer.alloc(36);
     account.writeUInt32LE(2, 0);
-    account.set(getAddressEncoder().encode(address(program.programData)), 4);
-    accounts[program.programId] = { owner: UPGRADEABLE_LOADER, data: account, executable: true };
+    account.set(getAddressEncoder().encode(address(dataAddress)), 4);
+    accounts[id] = { owner: UPGRADEABLE_LOADER, data: account, executable: true };
+  };
+  for (const program of venues.programs) {
+    holdProgram(
+      program.programId,
+      program.programData,
+      BigInt(program.lastDeploySlot),
+      gunzipSync(readFileSync(join(VENUE_PROGRAMS, program.file))),
+    );
   }
   for (const account of venues.accounts) {
     const raw = readFileSync(join(VENUE_ACCOUNTS, account.file));
@@ -258,6 +265,15 @@ export async function pinnedCluster(): Promise<{
   accounts["SysvarEpochSchedu1e111111111111111111111111"] = { owner: SYSVAR, data: schedule };
 
   const kitchen = v12SvmKitchenProgramId();
+  if (withSauce) {
+    for (const [id, file] of [
+      [kitchen, svmKitchenPath()],
+      [v12SvmEngineProgramId(), svmEnginePath("mainnet")],
+    ] as const) {
+      const { address: data } = await deriveProgramDataPda(address(id));
+      holdProgram(id, data, PINNED.slot, readFileSync(file));
+    }
+  }
   const { address: feeConfig } = await deriveExecutionFeeConfigPda(address(kitchen));
   const { solanaRpcStub } = (await import(
     pathToFileURL(resolve(HERE, "../../../sdk/scripts/solana-rpc-stub.mjs")).href

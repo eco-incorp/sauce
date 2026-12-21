@@ -2,13 +2,12 @@
  * A chain whose Kitchen has switched to a new Router, EXECUTED on a local anvil: the 1.4.0 stack
  * (engine E1, Router R1) with a dynamic, a fixed-Router and a Shared Pot minted on it, then switched
  * the way v12's rollout does it — the new engine and Router deployed, `Kitchen.setRouter` — and a new
- * fixed-Router and a new Shared Pot minted after. The engine compiles in one fixed Router, so:
+ * fixed-Router and a new Shared Pot minted after.
  *
  *   - a dynamic Pot runs on either engine, whatever its Router;
- *   - a fixed-Router or Shared Pot minted before the switch (Router R1) runs on E1 alone, and one
- *     minted after it (the new Router) on the new engine alone: each engine refuses the other's with
- *     empty returndata;
- *   - `potEngine` names the engine that ran each of them, `potRouterUpdate` proposes `setRouter` for
+ *   - E1 binds Router R1 and refuses the new fixed-Router and Shared Pots with empty returndata;
+ *   - E2 authenticates provenance and runs both generations;
+ *   - `potEngine` keeps the release-to-Router pairing, `potRouterUpdate` proposes `setRouter` for
  *     a dynamic Pot alone (and nothing for a fixed-Router or Shared one), and a HyperSwap V3 pool is
  *     paid by every Pot whose Router answers its callback, which no Pot on R1 does.
  *
@@ -232,13 +231,11 @@ describeSwitched(
       expect(await routerOf(chain.pot)).toBe(R2);
     });
 
-    it("the engine matrix: each engine refuses a fixed-Router or Shared Pot built for another Router", async () => {
+    it("the engine matrix: the old engine binds its Router and the new engine accepts both generations", async () => {
       for (const row of rows) {
         for (const which of ["E1", "E2"] as const) {
           const result = await called(row.from, row.pot, cookOf(SEVEN, row.pot, engineOf(which)));
-          const runs = row.runsOn === "either" || row.runsOn === which;
-          // A cook on the engine that accepts the Pot returns the program's 7; the other engine's
-          // Pot gate rejects it, and the cook reverts whole with no data at all.
+          const runs = which === "E2" || row.runsOn !== "E2";
           expect([row.name, which, result]).toEqual([
             row.name,
             which,
@@ -248,7 +245,7 @@ describeSwitched(
       }
     }, 120_000);
 
-    it("potEngine names exactly the engine that ran each Pot", async () => {
+    it("potEngine keeps using the engine pinned for each fixed-Router or Shared Pot", async () => {
       for (const row of rows) {
         const named = await potEngine(publicClient, row.pot);
         // A dynamic Pot runs on both: the installed engine is the one named for it.
@@ -258,10 +255,8 @@ describeSwitched(
       }
     }, 120_000);
 
-    it("minting again at a salt a Pot holds: a fixed-Router or Shared Pot reverts OccupiedPotMismatch(), a dynamic one returns the Pot that is there", async () => {
-      // The Pots of the earlier release hold the legacy salt, each on the earlier Router. The
-      // Kitchen now hands out the new one, so a fixed-Router or Shared mint there would be a Pot
-      // with another Router at an occupied address: it refuses, and callers check for code first.
+    it("minting again at a salt occupied by a Pot on the old Router reverts OccupiedPotMismatch()", async () => {
+      // The Kitchen will not return a Pot on the old Router in place of one minted on the new Router.
       const kitchenAbi = parseAbi([
         "function deployPot(address owner, bytes32 salt) returns (address)",
         "function deployPot(address owner, bytes32 salt, bool routerFixed) returns (address)",
@@ -286,9 +281,7 @@ describeSwitched(
 
       expect(await called(OWNER.address, chain.kitchen, fixed)).toEqual({ reverted: mismatch });
       expect(await called(OWNER.address, chain.kitchen, shared)).toEqual({ reverted: mismatch });
-      expect(await called(OWNER.address, chain.kitchen, dynamic)).toEqual({
-        output: encodeAbiParameters([{ type: "address" }], [chain.legacy.pot]),
-      });
+      expect(await called(OWNER.address, chain.kitchen, dynamic)).toEqual({ reverted: mismatch });
     }, 120_000);
 
     it("potRouterUpdate proposes setRouter for the dynamic Pot alone, and the owner's call moves it", async () => {

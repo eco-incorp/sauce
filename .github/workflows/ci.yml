@@ -256,6 +256,23 @@ jobs:
   # lists in alsoRunsOn (src/artifacts/legacy/, written by the sync): the evidence for a claim the SDK
   # makes for every program it compiles, one job per version. sdk/test/legacy-arm.test.ts holds
   # these jobs to that row.
+  legacy-evm-1-5-0:
+    name: Engine e2e on v12-evm 1.5.0 (alsoRunsOn)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/build
+
+      - name: SDK — EVM execution suites on engine 1.5.0
+        run: pnpm --filter './sdk' test:evm-legacy 1.5.0
+
+      - name: Actions — exec and mainnet-state suites on engine 1.5.0
+        run: pnpm --filter './actions' test:evm-legacy 1.5.0
+
+      - name: MCP — chain suites on engine 1.5.0
+        run: pnpm --filter './mcp' test:evm-legacy 1.5.0
+
   legacy-evm-1-4-0:
     name: Engine e2e on v12-evm 1.4.0 (alsoRunsOn)
     runs-on: ubuntu-latest
@@ -360,6 +377,7 @@ jobs:
         actions-mainnet,
         mcp-and-dev-tools,
         packed,
+        legacy-evm-1-5-0,
         legacy-evm-1-4-0,
         legacy-evm-1-3-0,
         legacy-svm-1-4-0,

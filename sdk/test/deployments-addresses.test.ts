@@ -30,6 +30,7 @@ import {
 
 const ARTIFACTS = resolve(dirname(fileURLToPath(import.meta.url)), "..", "src", "artifacts");
 const GATE = resolve(ARTIFACTS, "V12EngineGate.json");
+const POT = resolve(ARTIFACTS, "V12Pot.json");
 const KITCHEN_IDL = resolve(ARTIFACTS, "svm", "kitchen-idl.json");
 
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -65,19 +66,16 @@ describeAddresses("v12 deployed addresses", () => {
   });
 
   it("agrees with the engine gate anchors — Kitchen and Pot initCodeHash", () => {
-    // V12EngineGate.json is the engine manifest's gate, re-verified by the harness against the live
-    // potInitCodeHash(); if these disagree, the addresses name a different stack than the engine
-    // actually gates to. From kitchen-evm 1.4.0 a Pot is CREATE3, so the gate also carries the
-    // proxy init-code hash, the profile hash and the fixed Router its derivation takes.
+    // The gate binds the Kitchen and CREATE3 proxy; the Pot creation hash comes from the Kitchen.
     const gate = JSON.parse(readFileSync(GATE, "utf8")) as Record<string, string>;
     expect(Object.keys(gate).sort()).toEqual([
-      "fixedRouter",
+      "authentication",
       "kitchen",
       "potInitCodeHash",
-      "potProfileHash",
       "potProxyInitCodeHash",
       "scheme",
     ]);
+    expect(gate.authentication).toBe("provenance");
     expect(v12KitchenAddress()).toBe(gate.kitchen);
     const derivation = v12PotDerivation();
     expect(derivation.scheme).toBe("create3");
@@ -85,6 +83,16 @@ describeAddresses("v12 deployed addresses", () => {
     expect(derivation.potProxyInitCodeHash).toBe(gate.potProxyInitCodeHash);
     // A Pot is deployed BY the Kitchen it is gated to.
     expect(derivation.deployer).toBe(gate.kitchen);
+  });
+
+  it("ships the released Pot setter and its unapproved-Router error", () => {
+    const { abi } = JSON.parse(readFileSync(POT, "utf8"));
+    expect(abi).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "function", name: "setRouter" }),
+        expect.objectContaining({ type: "error", name: "UnapprovedRouter" }),
+      ]),
+    );
   });
 
   it("the SVM kitchen program id matches the packaged kitchen IDL", () => {

@@ -590,7 +590,7 @@ describe(
   () => {
     // The Router of the Pots minted before the chain's switch, and the one its Kitchen hands out now.
     const R1 = getAddress("0xcc5e707d3c063Faae1e0dAf2C6CBc2Fd076AE759");
-    const R2 = getAddress("0xBbBaB15200b9031fB7Fd31811Cb62b6F83DF24e6");
+    const R2 = getAddress("0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2");
     let local: LocalChain;
     let mcp: Connected;
 

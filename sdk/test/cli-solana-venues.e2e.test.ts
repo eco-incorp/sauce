@@ -28,13 +28,20 @@ import type { Address, KeyPairSigner } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token";
 import { Rent } from "litesvm";
 
-import { nodeIo, runCli } from "../src/cli/run.js";
+import {
+  SVM_COOK_UNITS,
+  svmPoolWalk,
+  svmSkipStop,
+  svmTickAtSqrtPrice,
+} from "../src/svm/compute-stops.js";
 import { v12SvmEngineProgramId, v12SvmKitchenProgramId } from "../src/deployments/index.js";
+import { raydiumSqrtPriceAtTick } from "../src/svm/venues/raydium-clmm/tick-math.js";
 import {
   buildSetExecutionFeeInstruction,
   deriveProgramDataPda,
   derivePotPda,
 } from "../src/svm/index.js";
+import { allocatorArgs, allocatorCase, allocatorSource } from "./svm/allocator-fixture.js";
 import { venueProgram } from "./std/router/exact-in-harness.js";
 import { loadFixtures } from "./svm/fixtures.js";
 import {
@@ -48,7 +55,6 @@ import {
   tokenAmount,
 } from "./svm/engine-harness.js";
 import type { EngineHarness } from "./svm/engine-harness.js";
-import { solanaShim } from "./svm/rpc-shim.js";
 import type { SolanaShim } from "./svm/rpc-shim.js";
 import {
   allIn,
@@ -56,6 +62,7 @@ import {
   key,
   loadVenues,
   manifest,
+  ownLimit,
   pool,
   restoreVenues,
   TOKEN,
@@ -63,6 +70,57 @@ import {
   USDT,
   WSOL,
 } from "./svm/venue-fixture.js";
+
+const { jest } = import.meta as ImportMeta & {
+  jest: { unstable_mockModule(path: string, factory: () => unknown): void };
+};
+const realOptional = await import("../src/cli/optional.js");
+let simulatorMissing = false;
+jest.unstable_mockModule("../src/cli/optional.js", () => ({
+  ...realOptional,
+  sourceOf: (extra: Parameters<typeof realOptional.sourceOf>[0]) =>
+    simulatorMissing && extra === realOptional.LITESVM_EXTRA
+      ? "missing"
+      : realOptional.sourceOf(extra),
+}));
+const realRelease = await import("../src/cli/solana-release.js");
+let resolvePrograms = 0;
+let unknownEngine: Address | undefined;
+jest.unstable_mockModule("../src/cli/solana-release.js", () => ({
+  ...realRelease,
+  releasedProgramCode: (
+    read: Parameters<typeof realRelease.releasedProgramCode>[0],
+    id: string,
+    ...args: [Parameters<typeof realRelease.releasedProgramCode>[2], string]
+  ) => {
+    resolvePrograms++;
+    return realRelease.releasedProgramCode(read, unknownEngine ?? id, ...args);
+  },
+}));
+// Load each real module after mocking its own dependency, before replacing its exports for the
+// command under test. Static imports would run before Jest can register those replacements.
+const realFork = await import("../src/cli/svm-fork.js");
+let copyReads:
+  | Array<{
+      readonly snapshot: Parameters<typeof realFork.openFork>[4];
+      readonly programs: Parameters<typeof realFork.openFork>[3];
+      readonly balance: bigint | null;
+    }>
+  | undefined;
+jest.unstable_mockModule("../src/cli/svm-fork.js", () => ({
+  ...realFork,
+  openFork: async (...args: Parameters<typeof realFork.openFork>) => {
+    const fork = await realFork.openFork(...args);
+    copyReads?.push({
+      programs: args[3],
+      snapshot: args[4],
+      balance: fork.account(args[2][1]!)?.lamports ?? null,
+    });
+    return fork;
+  },
+}));
+const { nodeIo, runCli } = await import("../src/cli/run.js");
+const { solanaShim } = await import("./svm/rpc-shim.js");
 
 const SOLANA_URL = "http://127.0.0.1:65532/";
 const KITCHEN = address(v12SvmKitchenProgramId());
@@ -487,6 +545,41 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
     },
     300_000,
   );
+  it("cooks three Crema sites within the cap and moves tokens only at the two admitted sites", async () => {
+    restoreVenues(harness.svm);
+    const sol = pool("crema-sol-usdc");
+    const usd = pool("crema-usdt-usdc");
+    const clock = harness.svm.getClock();
+    clock.unixTimestamp = BigInt(Math.max(manifest.unixTimestamp, usd.unixTimestamp ?? 0)) + 60n;
+    harness.svm.setClock(clock);
+    const file = program(
+      "three-crema",
+      `
+      function main(sol: Address, usd: Address, solLimit: Uint256, usdLimit: Uint256): Uint256 {
+        const a = Crema.CLMM.swap(sol, USDC, WSOL, 5000000, solLimit, 0);
+        const b = Crema.CLMM.swap(sol, USDC, WSOL, 5000000, solLimit, 0);
+        const c = Crema.CLMM.swap(usd, USDC, USDT, 5000000, usdLimit, 0);
+        return (a > 0 ? 1 : 0) + (b > 0 ? 2 : 0) + (c > 0 ? 4 : 0);
+      }`,
+    );
+    const args = [
+      "--args",
+      sol.pool,
+      usd.pool,
+      String((allIn(sol, false) * 103n) / 100n),
+      String((allIn(usd, false) * 10003n) / 10000n),
+    ];
+    const out = json(await simulate(file, ...args));
+    expect(out.ok).toBe(true);
+    expect(Number(out.computeUnits)).toBeLessThanOrEqual(SVM_COOK_UNITS);
+    const stops = out.computeStops as { skipped: boolean; idle?: boolean }[];
+    expect(stops).toHaveLength(3);
+    expect(stops.filter((stop) => stop.skipped)).toHaveLength(1);
+    expect(stops.some((stop) => stop.idle)).toBe(false);
+    expect(Number(out.returned)).toBe(
+      stops.reduce((mask, stop, i) => mask | (stop.skipped ? 0 : 1 << i), 0),
+    );
+  });
 
   it("finds each venue's pool by its key, and skips a key with no pool, given --args alone", async () => {
     restoreVenues(harness.svm);
@@ -543,6 +636,21 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
       }
     ).manifest.accounts.map((slot) => slot.derive);
     expect(derive).toContain("slot:@pool:USDC.ticks1");
+    const tx = json(
+      await sauce(
+        "tx",
+        file,
+        "--chain",
+        "solana",
+        "--rpc-url",
+        SOLANA_URL,
+        "--owner",
+        owner.signer.address,
+        ...args,
+      ),
+    );
+    expect(tx).not.toHaveProperty("computeStops");
+    expect(tx).not.toHaveProperty("computeBudget");
     const simulated = json(await simulate(file, ...args));
     expect(simulated).toMatchObject({ ok: true });
     const held = harness.svm.getAccount(potWsol).exists ? tokenAmount(harness, potWsol) : 0n;
@@ -587,4 +695,391 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
       reason: 'the program threw "not an Orca whirlpool"',
     });
   }, 120_000);
+
+  it("compares differing compute plans and keeps the one that satisfies the program's floor", async () => {
+    const fixture = allocatorCase(["H", "L", "Z"]);
+    const file = program("allocator-v3", allocatorSource(fixture));
+    const floor = 20_932_785_485n;
+    const args = ["--args", ...allocatorArgs(fixture, floor)];
+    const tx = (ownerAddress: Address = owner.signer.address) =>
+      sauce(
+        "tx",
+        file,
+        "--chain",
+        "solana",
+        "--rpc-url",
+        SOLANA_URL,
+        "--owner",
+        ownerAddress,
+        ...args,
+      );
+    const absent = await tx(randomAddress());
+    const ranked = json(absent);
+    expect(ranked).toMatchObject({
+      computeAllocation: "unchecked",
+      computeAllocationReason:
+        "the Pot is not created yet, so the cook cannot be simulated as it will run",
+    });
+    if (!harness.svm.getAccount(pot).exists) {
+      const init = program("allocator-init", "function main(): Uint256 { return 0; }");
+      expect(json(await run(init))).toMatchObject({ cook: { status: "success" } });
+    }
+    restoreVenues(harness.svm);
+    setTokenAccount(harness, potWsol, WSOL, pot, 0n);
+    setTokenAccount(harness, potUsdc, USDC, pot, 2_465_054_939n);
+    copyReads = [];
+    resolvePrograms = 0;
+    const fetch = globalThis.fetch;
+    let potReads = 0;
+    // The same owner and plan, but an RPC that has not yet seen the recipient ATA.
+    globalThis.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      const req = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      const missingAt = req?.method === "getMultipleAccounts" ? req.params[0].indexOf(potWsol) : -1;
+      if (missingAt < 0) return response;
+      const answer = await response.json();
+      answer.result.value[missingAt] = null;
+      return Response.json(answer);
+    };
+    try {
+      const notReady = await tx();
+      expect(json(notReady)).toMatchObject({
+        computeAllocation: "unchecked",
+        computeAllocationReason: "token accounts the cook needs are created first",
+      });
+      expect(copyReads).toEqual([]); // Nothing ran in the simulator.
+    } finally {
+      globalThis.fetch = fetch;
+    }
+    globalThis.fetch = (input, init) => {
+      const req = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      if (req?.method === "getAccountInfo" && req.params?.[0] === pot) potReads++;
+      return fetch(input, init);
+    };
+    let simulated: Run;
+    try {
+      simulated = await simulate(file, ...args);
+      const copies = copyReads.filter((copy) => copy.snapshot !== undefined);
+      expect(copies).toHaveLength(2);
+      expect(copies[0]!.snapshot).toBe(copies[1]!.snapshot);
+      expect(copies[0]!.programs).toBe(copies[1]!.programs);
+      expect(copies[0]!.balance).toBe(copies[1]!.balance);
+      // Preparation also looks up the Pot to select its engine. The fallback rehearsals do not
+      // repeat the existence read once the first simulation has used it.
+      expect(potReads).toBe(2);
+      expect(resolvePrograms).toBe(2); // One engine and one Kitchen for all three copies.
+    } finally {
+      copyReads = undefined;
+      globalThis.fetch = fetch;
+    }
+    const tooHigh = await simulate(file, "--args", ...allocatorArgs(fixture, 20_933_084_825n));
+    expect(tooHigh.code).toBe(1);
+    expect(JSON.parse(tooHigh.stdout)).toMatchObject({ computeAllocation: "ranked", ok: false });
+    expect(tooHigh.stderr + tooHigh.stdout).toContain("bought below minTokens");
+    expect(tooHigh.stderr + tooHigh.stdout).toContain(
+      "failed the program's own check in simulation too",
+    );
+
+    simulatorMissing = true;
+    let installed = 0;
+    realOptional.useRuntime({
+      installer: {
+        install: async () => {
+          installed++;
+          throw new Error("unexpected npm install");
+        },
+      },
+    });
+    try {
+      const missing = await tx();
+      expect(json(missing)).toMatchObject({
+        computeAllocation: "unchecked",
+        computeAllocationReason:
+          "the local simulator is not available: LiteSVM is not installed for this sauce (sauce runtime install)",
+      });
+      expect(missing.stderr).toContain("the check against the per-swap reservation did not run");
+      expect(installed).toBe(0);
+      unknownEngine = randomAddress();
+      const unrecognized = await tx();
+      expect(unrecognized.code).toBe(1);
+      expect(unrecognized.stderr).toContain(unknownEngine);
+      expect(unrecognized.stderr).not.toContain(
+        "the check against the per-swap reservation did not run",
+      );
+    } finally {
+      simulatorMissing = false;
+      unknownEngine = undefined;
+      realOptional.useRuntime({ installer: undefined });
+    }
+    expect(json(simulated)).toMatchObject({
+      computeAllocation: "reserved",
+      returned: "20933084824",
+    });
+    expect(simulated.stderr).toContain("used the per-swap reservation instead");
+    // These two plans bind the same names. Their argument values, not the binding list, tell
+    // `sameStops` that they differ. A returned cursor must carry the plan that passed.
+    const made = await tx();
+    const planned = json(made);
+    const { computeAllocation, computeAllocationReason } = planned;
+    expect({ computeAllocation, computeAllocationReason }).toEqual({
+      computeAllocation: "reserved",
+      computeAllocationReason: undefined,
+    });
+    const stops = (out: Record<string, unknown>) =>
+      out.computeStops as { pool: string; stop: string; skipped: boolean }[];
+    expect(
+      stops(planned)
+        .filter((site) => site.stop !== "0")
+        .map((site) => site.pool),
+    ).toEqual(
+      stops(ranked)
+        .filter((site) => site.stop !== "0")
+        .map((site) => site.pool),
+    );
+    expect(stops(ranked).find((site) => site.pool === fixture.keys.H)?.skipped).toBe(false);
+    expect(stops(planned).find((site) => site.pool === fixture.keys.H)?.skipped).toBe(true);
+    expect(made.stderr).toContain("used the per-swap reservation instead");
+    const sent = await run(file, ...args);
+    expect(json(sent)).toMatchObject({
+      computeAllocation: "reserved",
+      cook: { status: "success" },
+    });
+    expect(sent.stderr).toContain("used the per-swap reservation instead");
+    expect(tokenAmount(harness, potWsol)).toBe(20_933_084_824n);
+
+    restoreVenues(harness.svm);
+    setTokenAccount(harness, potUsdc, USDC, pot, 7n);
+    const unfunded = await tx();
+    expect(json(unfunded)).toMatchObject({
+      computeAllocation: "unchecked",
+      computeAllocationReason:
+        "the cook reverts in simulation with either plan, for example a Pot not funded yet",
+    });
+    expect(unfunded.stderr).not.toContain("failed the program's own check in simulation too");
+
+    const idle = pool("orca-whirlpool-sol-usdc");
+    const now = allIn(idle, false);
+    const room = fixture.limits.L - now;
+    const limit = now + room / 4n;
+    expect(room).toBeGreaterThan(0n);
+    const moved = ownLimit(idle, now + room / 2n, false);
+    const bytes = Uint8Array.from(BYTES.get(idle.pool)!);
+    const view = new DataView(bytes.buffer);
+    view.setBigUint64(65, BigInt.asUintN(64, moved), true);
+    view.setBigUint64(73, moved >> 64n, true);
+    view.setInt32(81, svmTickAtSqrtPrice(moved), true);
+    const addIdle = program(
+      "allocator-v3-idle",
+      allocatorSource({ ...fixture, missingRuns: fixture.missingRuns - 1 }).replace(
+        "let bought = 0;",
+        `let bought = 0;
+        const idle = Orca.Whirlpool.swap(poolL, USDC, WSOL, 1000000, ${limit}, 0);
+        require(idle == 0, "the idle site traded");`,
+      ),
+    );
+    setTokenAccount(harness, potUsdc, USDC, pot, 2_465_054_939n);
+    // The pool moves back after the first plan, so its next allocation read as well as the
+    // simulator's account snapshot sees the recovered price.
+    const fetchMarket = globalThis.fetch;
+    shim.staleRead(idle.pool, bytes);
+    let marketRecovered = false;
+    let replannedAtRecoveredPrice = false;
+    globalThis.fetch = async (input, init) => {
+      const response = await fetchMarket(input, init);
+      const req = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      if (req?.method !== "getMultipleAccounts" || !req.params[0].includes(idle.pool))
+        return response;
+      if (marketRecovered) {
+        if (!req.params[0].includes(pot)) replannedAtRecoveredPrice = true;
+        return response;
+      }
+      if (!req.params[0].includes(pot)) return response;
+      marketRecovered = true;
+      shim.staleRead(idle.pool, undefined);
+      const answer = await response.json();
+      answer.result.value[req.params[0].indexOf(idle.pool)].data[0] = Buffer.from(
+        BYTES.get(idle.pool)!,
+      ).toString("base64");
+      return Response.json(answer);
+    };
+    try {
+      // Both original fills held on four sites: ranked 20,932,486,145, reserved 20,933,084,824.
+      const replay = json(await simulate(addIdle, ...args));
+      expect(replannedAtRecoveredPrice).toBe(true);
+      expect(replay).toMatchObject({ computeAllocation: "reserved", returned: "20933084824" });
+      const sites = replay.computeStops as { idle?: boolean; stop: string }[];
+      expect(sites.filter((site) => site.idle === true)).toEqual([
+        expect.objectContaining({ stop: svmSkipStop(false).toString() }),
+      ]);
+      expect(Number(replay.computeUnits)).toBeLessThanOrEqual(SVM_COOK_UNITS);
+
+      // Exhaust compute outside the swap. The CLI tightens twice, but cannot change this site's
+      // original skip even though every later pool read says it can trade.
+      const pressured = program(
+        "allocator-idle-under-pressure",
+        `function main(pool: Address, runs: Uint256): Uint256 {
+          let total = Orca.Whirlpool.swap(pool, USDC, WSOL, 1000000, ${limit}, 0);
+          for (let i = 0; i < runs; i++) { total += pot.USDC; }
+          return total;
+        }`,
+      );
+      marketRecovered = false;
+      replannedAtRecoveredPrice = false;
+      shim.staleRead(idle.pool, bytes);
+      const exhausted = await simulate(pressured, "--args", idle.pool, "20000");
+      expect(exhausted.code).toBe(1);
+      expect(replannedAtRecoveredPrice).toBe(true);
+      expect(JSON.parse(exhausted.stdout)).toMatchObject({
+        computeRefused: expect.stringContaining("worked out three times"),
+        computeStops: [{ idle: true, stop: svmSkipStop(false).toString() }],
+      });
+    } finally {
+      globalThis.fetch = fetchMarket;
+      shim.staleRead(idle.pool, undefined);
+    }
+  }, 120_000);
+
+  it("lets the reserved plan trade a site initially pinned only for cost", async () => {
+    restoreVenues(harness.svm);
+    const fixture = allocatorCase(["H", "H", "H"]);
+    const initial = fixture.pools[0]!;
+    const poolKey = fixture.keys.H;
+    const limit = fixture.limits.H;
+    const initialWalk = svmPoolWalk(initial);
+    expect(initialWalk.crossed).toHaveLength(20);
+    const tick = initialWalk.crossed.at(-2)! - 1;
+    const moved = raydiumSqrtPriceAtTick(tick);
+    const movedPool = Uint8Array.from(initial.pool);
+    const view = new DataView(movedPool.buffer);
+    view.setBigUint64(253, BigInt.asUintN(64, moved), true);
+    view.setBigUint64(261, moved >> 64n, true);
+    view.setInt32(269, tick, true);
+    expect(svmPoolWalk({ ...initial, pool: movedPool }).crossed).toHaveLength(2);
+
+    const file = program(
+      "reopen-cost-pin",
+      `function main(pool: Address, limit: Uint256): Uint256 {
+      const first = Raydium.CLMM.swap(pool, USDC, WSOL, 1000000, limit, 0);
+      const second = Raydium.CLMM.swap(pool, USDC, WSOL, 1000000, limit, 0);
+      const third = Raydium.CLMM.swap(pool, USDC, WSOL, 1000000, limit, 0);
+      const bought = first + second + third;
+      require(bought >= 20000000, "the cost-pinned leg is needed");
+      return bought;
+    }`,
+    );
+    const args = ["--args", poolKey, limit.toString()];
+    const initialPlan = json(
+      await sauce(
+        "tx",
+        file,
+        "--chain",
+        "solana",
+        "--rpc-url",
+        SOLANA_URL,
+        "--owner",
+        randomAddress(),
+        ...args,
+      ),
+    );
+    const initiallySkipped = (
+      initialPlan.computeStops as { idle?: boolean; skipped: boolean }[]
+    ).filter((stop) => stop.skipped);
+    expect(initiallySkipped).toHaveLength(1);
+    expect(initiallySkipped[0]!.idle).not.toBe(true);
+
+    if (!harness.svm.getAccount(pot).exists) {
+      const init = program("cost-pin-init", "function main(): Uint256 { return 0; }");
+      expect(json(await run(init))).toMatchObject({ cook: { status: "success" } });
+    }
+    setTokenAccount(harness, potWsol, WSOL, pot, 0n);
+    setTokenAccount(harness, potUsdc, USDC, pot, 3_000_000n);
+    const fetchMarket = globalThis.fetch;
+    let replanned = false;
+    let recovered = false;
+    globalThis.fetch = (input, init) => {
+      const req = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      if (req?.method === "getMultipleAccounts" && req.params[0].includes(poolKey)) {
+        if (!recovered && req.params[0].includes(pot)) {
+          recovered = true;
+          restoreVenues(harness.svm, {
+            address: poolKey,
+            offset: 253,
+            bytes: Array.from(movedPool.subarray(253, 273)),
+          });
+        } else if (recovered && !req.params[0].includes(pot)) {
+          replanned = true;
+        }
+      }
+      return fetchMarket(input, init);
+    };
+    try {
+      const simulated = await simulate(file, ...args);
+      expect(replanned).toBe(true);
+      const result = json(simulated);
+      expect(result).toMatchObject({
+        computeAllocation: "reserved",
+        computeStops: [{ skipped: false }, { skipped: false }, { skipped: false }],
+      });
+      expect(simulated.stderr).toContain("used the per-swap reservation instead");
+      expect(BigInt(result.returned as string)).toBeGreaterThanOrEqual(20_000_000n);
+    } finally {
+      globalThis.fetch = fetchMarket;
+      restoreVenues(harness.svm);
+    }
+  }, 120_000);
+
+  // Measured in both direct LiteSVM arms of allocator.e2e.test.ts.
+  it.each([
+    { name: "V1", legs: ["H", "L", "Z"], offered: 10_000_000_000n, ranked: 84_903_206_048n },
+    { name: "V2", legs: ["L", "H", "Z"], offered: 10_000_000_000n, ranked: 84_910_562_593n },
+    { name: "V3", legs: ["H", "L", "Z"], offered: 2_465_054_932n, ranked: 20_932_486_145n },
+    { name: "V4", legs: ["H", "L", "Z"], offered: 1_000_000_000_000n, ranked: 507_118_341_590n },
+    {
+      name: "V5",
+      legs: ["H", "H", "L"],
+      ticks: 0,
+      offered: 10_000_000_000n,
+      ranked: 50_271_083_292n,
+    },
+    {
+      name: "V6",
+      legs: ["H", "H", "L"],
+      ticks: 0,
+      offered: 2_465_054_932n,
+      ranked: 20_932_486_145n,
+    },
+  ] as const)(
+    "lands $name at its measured floor through simulate and run",
+    async ({ name, legs, offered, ranked, ...rest }) => {
+      const fixture = allocatorCase(legs, "ticks" in rest ? rest.ticks : undefined);
+      const reserved = 20_933_084_824n;
+      const minTokens = (ranked + reserved + 1n) / 2n;
+      const allocation = ranked >= minTokens ? "ranked" : "reserved";
+      const file = program(`allocator-floor-${name.toLowerCase()}`, allocatorSource(fixture));
+      const args = ["--args", ...allocatorArgs(fixture, minTokens)];
+      const note = "used the per-swap reservation instead";
+      restoreVenues(harness.svm);
+      setTokenAccount(harness, potWsol, WSOL, pot, 0n);
+      setTokenAccount(harness, potUsdc, USDC, pot, offered + 7n);
+      const simulated = await simulate(file, ...args);
+      const simulatedCook = json(simulated);
+      expect(simulatedCook).toMatchObject({ computeAllocation: allocation });
+      const bought = BigInt(simulatedCook.returned as string);
+      // simulate/run can loosen a held walk after measuring it (V4); its actual fill must still
+      // clear the fixed floor from the direct comparison, and the sent cook must match the simulation.
+      expect(bought).toBeGreaterThanOrEqual(minTokens);
+      if (allocation === "reserved") expect(bought).toBe(reserved);
+      const sent = await run(file, ...args);
+      expect(json(sent)).toMatchObject({
+        computeAllocation: allocation,
+        cook: { status: "success" },
+      });
+      expect(tokenAmount(harness, potWsol)).toBe(bought);
+      for (const result of [simulated, sent]) {
+        if (allocation === "reserved") expect(result.stderr).toContain(note);
+        else expect(result.stderr).not.toContain(note);
+      }
+    },
+    30_000,
+  );
 });

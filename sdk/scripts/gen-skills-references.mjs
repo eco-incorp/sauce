@@ -585,7 +585,7 @@ export async function skillsReferences(api, documented) {
           version,
           engine: row[component].engine,
           kitchenEvm: component === "v12-evm" ? kitchen.version : undefined,
-          // The Pots that run on this engine and no other: what the manual's table names beside it.
+          // The Pots for which the SDK selects this engine.
           pots:
             component === "v12-svm"
               ? "Solana Pots whose owner program is this engine"
@@ -597,8 +597,8 @@ export async function skillsReferences(api, documented) {
             component === "v12-svm"
               ? "Solana Pots whose owner program is this engine"
               : kitchen.potProxyInitCodeHash === undefined
-                ? "Pots the Kitchen placed by CREATE2 just before it moved to CREATE3, which only this engine runs"
-                : `Fixed-Router and Shared Pots minted while the Kitchen handed out the Router ${kitchen.fixedRouter}, which only this engine runs`,
+                ? "The SDK selects this engine for Pots the Kitchen placed by CREATE2 just before it moved to CREATE3"
+                : `The SDK selects this engine for fixed-Router and Shared Pots on Router ${kitchen.fixedRouter}`,
         };
       }),
   );
