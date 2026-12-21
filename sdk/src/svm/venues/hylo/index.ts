@@ -192,8 +192,10 @@ const REDEEM_STABLECOIN_USDC_DISCRIMINATOR = Uint8Array.from([170, 237, 98, 104,
 /** Option<SlippageConfig>::None — this venue's own optional slippage guard, unused (see module header CPI). */
 const SLIPPAGE_CONFIG_NONE = Uint8Array.from([0]);
 
-// ---- Hylo account (511 bytes incl. 8-byte disc) — offsets IDL-derived, see module header ----
-export const HYLO_ACCOUNT_SIZE = 511;
+// ---- Hylo account (639 bytes incl. 8-byte disc) — offsets IDL-derived, see module header.
+// It was 511 until an on-chain migration appended 128 bytes (mainnet slot 481925614); every field
+// read here keeps its offset.
+export const HYLO_ACCOUNT_SIZE = 639;
 /** sha256('account:Hylo')[0..8]. */
 export const HYLO_DISCRIMINATOR = [0x72, 0xa1, 0xa9, 0xd2, 0xcc, 0xaf, 0x95, 0xae];
 const OFF_HYLO_PROTOCOL_PAUSED = 478;
