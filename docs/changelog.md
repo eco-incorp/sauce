@@ -167,6 +167,9 @@ No language change.
   `unbounded` gains `least`, and `SvmComputeStop` gains `idle`. `routes.CompiledSauceProgram` gains
   `unheldRuns`, one entry per Phoenix or Meteora DLMM swap site: its account derivation and run
   count, or `null` when the program supplies the loop count at run time.
+- **Fixed (`@eco-incorp/sauce/svm`):** `hylo.fetchPoolConfig` reads the Hylo exchange account at its
+  new 639-byte size; it refused every account on mainnet after Hylo's on-chain migration grew it
+  from 511 bytes.
 
 ### The testing kit
 
