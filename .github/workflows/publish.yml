@@ -21,8 +21,9 @@ name: Publish
 # no `gitHead` for this package: a fresh dispatch after a failed `release` job would otherwise
 # compute the same version from a newer commit and tag that commit, whatever its publish step did.
 #
-# After the plan: Checks and Lint gate the commit, `publish` builds and publishes to npm, and
-# `release` tags `vX.Y.Z` and creates the GitHub release, in that order.
+# After the plan: Checks and Lint gate the commit, `build` builds and packs the tarball, `publish`
+# uploads that same tarball to npm, and `release` tags `vX.Y.Z` and creates the GitHub release, in
+# that order.
 #
 # RECOVERY. If `publish` succeeded and `release` failed, use "Re-run failed jobs" on THAT run: it
 # keeps the commit, the number and the notes, so the tag lands on the commit that was published.
@@ -146,20 +147,22 @@ jobs:
       contents: read
     uses: ./.github/workflows/lint.yml
 
-  publish:
-    name: Publish @eco-incorp/sauce
+  # Builds and packs the tarball that `publish` uploads. It is granted no OIDC token, so nothing in
+  # the build, its dependencies or its scripts can use one.
+  build:
+    name: Build and pack @eco-incorp/sauce
     needs: [plan, checks, lint]
     if: needs.plan.outputs.released == 'true' && !inputs.dry_run
     runs-on: ubuntu-latest
-    environment: npm-publish
     permissions:
       contents: read
       packages: read
-      id-token: write
+    outputs:
+      tarball_sha256: ${{ steps.pack.outputs.tarball_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # Nothing below runs git against the remote, and this job holds id-token: write.
+          # Nothing below runs git against the remote.
           persist-credentials: false
 
       # `anvil` is what the sdk build's engine e2e path needs; nothing here compiles contracts any
@@ -177,9 +180,6 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-
-      - name: Install an npm CLI that supports trusted publishing
-        run: npm install --global npm@11.20.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -235,25 +235,86 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: npm version "$VERSION" --no-git-tag-version --allow-same-version
 
+      # Packed here, from the tree every check ran on. The publish job uploads these bytes and no others.
+      - name: Pack the tarball
+        id: pack
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/npm-tarball"
+          mkdir -p "$dir"
+          tarball="$dir/sauce-$VERSION.tgz"
+          pnpm pack --out "$tarball"
+          digest=$(sha256sum "$tarball" | cut -d' ' -f1)
+          echo "tarball_sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "packed sauce-$VERSION.tgz, sha256 $digest"
+
+      - name: Keep the tarball for the publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/npm-tarball/
+          if-no-files-found: error
+
+  # The only job with an OIDC token. It checks nothing out, installs nothing and runs no repository
+  # script: it takes the tarball `build` packed, refuses it unless its digest is the one `build`
+  # recorded, and publishes that file.
+  publish:
+    name: Publish @eco-incorp/sauce
+    needs: [plan, build]
+    if: needs.plan.outputs.released == 'true' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-tarball
+          path: npm-tarball
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm 11.5.1 or later. The bundled npm of Node 24 is checked, not
+      # replaced: this job installs nothing.
+      - name: Refuse an npm CLI without trusted publishing
+        run: |
+          set -euo pipefail
+          v=$(npm --version)
+          if ! printf '%s\n' 11.5.1 "$v" | sort -VC; then
+            echo "::error::npm $v cannot publish with trusted publishing, which needs 11.5.1 or later. Refusing to publish."
+            exit 1
+          fi
+
       # The plan REFUSES a version that npm already has, so when this runs the version is not on
       # npm, and publishing it is what ties it to $GITHUB_SHA. If it exists NOW, on any attempt, it
       # cannot be shown to come from this commit: another run, an old workflow file or a hand publish
       # put it there, and a re-run number says nothing about which. So this refuses and never skips.
       # The documented recovery does not need a skip: when `publish` succeeded and `release` failed,
-      # "Re-run failed jobs" re-runs `release` only. If this step itself failed after npm accepted the
+      # "Re-run failed jobs" re-runs `release` only. If this job itself failed after npm accepted the
       # tarball, someone compares the registry's tarball with this commit's `pnpm pack` and tags by
       # hand. npm records no `gitHead` for this package, so there is nothing to compare automatically.
-      - name: Publish to npmjs.com
+      - name: Publish the built tarball to npmjs.com
         env:
           VERSION: ${{ needs.plan.outputs.version }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.tarball_sha256 }}
         run: |
           set -euo pipefail
           if npm view "@eco-incorp/sauce@$VERSION" version >/dev/null 2>&1; then
             echo "::error::@eco-incorp/sauce@$VERSION is already on npmjs.com, and nothing shows it was built from $GITHUB_SHA. Refusing to publish or tag."
             exit 1
           fi
-          tarball="$RUNNER_TEMP/sauce-$VERSION.tgz"
-          pnpm pack --out "$tarball"
+          tarball="npm-tarball/sauce-$VERSION.tgz"
+          actual=$(sha256sum "$tarball" | cut -d' ' -f1)
+          if [ -z "$EXPECTED_SHA256" ] || [ "$actual" != "$EXPECTED_SHA256" ]; then
+            echo "::error::$tarball has sha256 $actual, but build packed $EXPECTED_SHA256. Refusing to publish."
+            exit 1
+          fi
           # --provenance: npm attests this commit, workflow and run in the same upload, and refuses to
           # upload when it cannot. Without the flag npm enables provenance by itself only when it can see
           # the repository as public, and a failure there is silent.
