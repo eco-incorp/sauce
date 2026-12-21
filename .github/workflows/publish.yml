@@ -27,13 +27,18 @@ name: Publish
 #
 # RECOVERY. If `publish` succeeded and `release` failed, use "Re-run failed jobs" on THAT run: it
 # keeps the commit, the number and the notes, so the tag lands on the commit that was published.
-# Do not dispatch again; the plan refuses. `publish` never skips a version already on npm: if it
-# failed after npm took the tarball, compare that tarball with this commit's `pnpm pack` and tag by
-# hand. If the run can no longer be re-run, an admin tags the commit it built (shown on the run) as
-# `vX.Y.Z` and creates the release by hand; the next dispatch then continues from that tag.
+# Do not dispatch again; the plan refuses. `publish` never skips a version already on npm. If it
+# failed after npm took the tarball, check that npm holds the tarball this run built: `npm view
+# @eco-incorp/sauce@X.Y.Z dist.shasum` must equal `shasum -a 1` of the `npm-tarball` artifact of that
+# run. Compare sha1 only, since the integrity hash in npm's log is truncated. Only on a match tag
+# `vX.Y.Z` on the commit the run built, by hand. If the run can no longer be re-run, an admin tags the
+# commit it built (shown on the run) as `vX.Y.Z` and creates the release by hand; the next dispatch
+# then continues from that tag.
 #
 # Publishes to public npmjs.com using npm Trusted Publishing. npm must trust this workflow
-# in the npm-publish environment, which allows deployments from main only.
+# in the npm-publish environment, which allows deployments from main only. Repository admins can
+# bypass that rule (the environment has `can_admins_bypass` set); an admin can turn bypass off in
+# the environment's settings.
 #
 # GitHub Packages was dropped deliberately: it is not a distribution channel
 # anyone consumes here, and its step was the only failing part of the v0.2.0
@@ -297,8 +302,8 @@ jobs:
       # put it there, and a re-run number says nothing about which. So this refuses and never skips.
       # The documented recovery does not need a skip: when `publish` succeeded and `release` failed,
       # "Re-run failed jobs" re-runs `release` only. If this job itself failed after npm accepted the
-      # tarball, someone compares the registry's tarball with this commit's `pnpm pack` and tags by
-      # hand. npm records no `gitHead` for this package, so there is nothing to compare automatically.
+      # tarball, compare sha1 digests as RECOVERY above says. npm records no `gitHead` for this package,
+      # so there is nothing to compare automatically.
       - name: Publish the built tarball to npmjs.com
         env:
           VERSION: ${{ needs.plan.outputs.version }}
