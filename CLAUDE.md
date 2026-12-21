@@ -2277,7 +2277,9 @@ supported: a real run is refused on any ref but `main`.
 **Release permissions.** Before merging the trusted publishing change, a package maintainer must
 confirm that npm trusts `eco-incorp/sauce`, `publish.yml`, and the `npm-publish` GitHub environment
 for direct `npm publish` and report whether npm disables token publishing for this package.
-Recheck the publisher before the first release and verify the OIDC exchange and provenance on that run.
+Recheck the publisher before the first release. The publish command passes `--provenance`, so a
+version that cannot be attested fails before npm takes it. The first run confirms the OIDC exchange
+and that the version's attestation names this commit and workflow.
 
 The `npm-publish` environment has one deployment branch rule, `main`. The plan job rejects real
 releases from other refs. The publish job uses `id-token: write` to authenticate to npm. The separate

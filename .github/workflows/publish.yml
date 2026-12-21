@@ -251,7 +251,10 @@ jobs:
           fi
           tarball="$RUNNER_TEMP/sauce-$VERSION.tgz"
           pnpm pack --out "$tarball"
-          npm publish "$tarball" --access public
+          # --provenance: npm attests this commit, workflow and run in the same upload, and refuses to
+          # upload when it cannot. Without the flag npm enables provenance by itself only when it can see
+          # the repository as public, and a failure there is silent.
+          npm publish "$tarball" --access public --provenance
 
   # Tag and create the GitHub release in a separate job after npm accepts the package.
   # Only this job can write to the repository. The
