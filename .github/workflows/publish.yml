@@ -240,7 +240,8 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: npm version "$VERSION" --no-git-tag-version --allow-same-version
 
-      # Packed here, from the tree every check ran on. The publish job uploads these bytes and no others.
+      # Packed here, from this job's own build of the commit. The checks and lint jobs ran on their own
+      # builds of the same commit, not on these bytes. The publish job uploads these bytes and no others.
       - name: Pack the tarball
         id: pack
         env:
@@ -278,7 +279,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: npm-tarball
-          path: npm-tarball
+          path: ${{ runner.temp }}/npm-tarball
 
       - uses: actions/setup-node@v4
         with:
@@ -314,10 +315,21 @@ jobs:
             echo "::error::@eco-incorp/sauce@$VERSION is already on npmjs.com, and nothing shows it was built from $GITHUB_SHA. Refusing to publish or tag."
             exit 1
           fi
-          tarball="npm-tarball/sauce-$VERSION.tgz"
+          # An absolute path: npm reads a bare `dir/file.tgz` as a GitHub shorthand, so a relative
+          # path would make `npm publish` fetch a repository instead of this file.
+          tarball="$RUNNER_TEMP/npm-tarball/sauce-$VERSION.tgz"
           actual=$(sha256sum "$tarball" | cut -d' ' -f1)
           if [ -z "$EXPECTED_SHA256" ] || [ "$actual" != "$EXPECTED_SHA256" ]; then
             echo "::error::$tarball has sha256 $actual, but build packed $EXPECTED_SHA256. Refusing to publish."
+            exit 1
+          fi
+          # The digest proves these are the bytes build packed. This proves they are this package at
+          # this version, as the tarball's own package.json says.
+          manifest=$(tar -xOzf "$tarball" package/package.json)
+          name=$(jq -r '.name' <<< "$manifest")
+          pkgver=$(jq -r '.version' <<< "$manifest")
+          if [ "$name" != "@eco-incorp/sauce" ] || [ "$pkgver" != "$VERSION" ]; then
+            echo "::error::$tarball is $name@$pkgver, not @eco-incorp/sauce@$VERSION. Refusing to publish."
             exit 1
           fi
           # --provenance: npm attests this commit, workflow and run in the same upload, and refuses to
