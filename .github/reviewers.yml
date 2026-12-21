@@ -3,7 +3,6 @@ reviewers:
     - repository-owners
   groups:
     repository-owners:
-      - Foivos
       - fish-sammy
       - re1ro
 files:
