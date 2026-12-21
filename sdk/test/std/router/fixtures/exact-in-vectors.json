@@ -6584,8 +6584,8 @@
         "baseVault": "E1SP6vTdaWnhBmG55prXpHRGFxmnQUpQFybJTB36Cfdd",
         "quoteVault": "BeyQsm1kyRWxKuN4RjaSTtNrh1DfhUpVW1gCGB65B9KC",
         "baseTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
-        "platformVault": "84FqPoha4BJCn4LrXtzFQ73ZEHkbFbXparZMPg7wdDzS",
-        "creatorVault": "3kX2Fu5rtbssuufNAkveydTZrg1WF4NZDL4SZ8k26Jym"
+        "platformVault": "CfVzUmPWhGF7m4ySNc63SYTaVmu3wvBLAVXReofSLHgo",
+        "creatorVault": "5dJqZpKvTog6ogwUnXnoj5ArM85KZQfWEkqZDoZ7qVLs"
       },
       "pay": "So11111111111111111111111111111111111111112",
       "buy": "468p9uWnbsszSHKqPTbF6mYPsDroq7BAozfY4xypbonk",
@@ -6663,12 +6663,12 @@
           "role": "s0:systemProgram"
         },
         {
-          "address": "84FqPoha4BJCn4LrXtzFQ73ZEHkbFbXparZMPg7wdDzS",
+          "address": "CfVzUmPWhGF7m4ySNc63SYTaVmu3wvBLAVXReofSLHgo",
           "role": "s0:platformVault",
           "writable": true
         },
         {
-          "address": "3kX2Fu5rtbssuufNAkveydTZrg1WF4NZDL4SZ8k26Jym",
+          "address": "5dJqZpKvTog6ogwUnXnoj5ArM85KZQfWEkqZDoZ7qVLs",
           "role": "s0:creatorVault",
           "writable": true
         }
@@ -6689,8 +6689,8 @@
         "baseVault": "E1SP6vTdaWnhBmG55prXpHRGFxmnQUpQFybJTB36Cfdd",
         "quoteVault": "BeyQsm1kyRWxKuN4RjaSTtNrh1DfhUpVW1gCGB65B9KC",
         "baseTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
-        "platformVault": "84FqPoha4BJCn4LrXtzFQ73ZEHkbFbXparZMPg7wdDzS",
-        "creatorVault": "3kX2Fu5rtbssuufNAkveydTZrg1WF4NZDL4SZ8k26Jym"
+        "platformVault": "CfVzUmPWhGF7m4ySNc63SYTaVmu3wvBLAVXReofSLHgo",
+        "creatorVault": "5dJqZpKvTog6ogwUnXnoj5ArM85KZQfWEkqZDoZ7qVLs"
       },
       "pay": "468p9uWnbsszSHKqPTbF6mYPsDroq7BAozfY4xypbonk",
       "buy": "So11111111111111111111111111111111111111112",
@@ -6768,12 +6768,12 @@
           "role": "s0:systemProgram"
         },
         {
-          "address": "84FqPoha4BJCn4LrXtzFQ73ZEHkbFbXparZMPg7wdDzS",
+          "address": "CfVzUmPWhGF7m4ySNc63SYTaVmu3wvBLAVXReofSLHgo",
           "role": "s0:platformVault",
           "writable": true
         },
         {
-          "address": "3kX2Fu5rtbssuufNAkveydTZrg1WF4NZDL4SZ8k26Jym",
+          "address": "5dJqZpKvTog6ogwUnXnoj5ArM85KZQfWEkqZDoZ7qVLs",
           "role": "s0:creatorVault",
           "writable": true
         }
