@@ -1,5 +1,5 @@
 {
-  "$comment": "Each venue's swap instruction as eco-incorp/sauce-recipes 0d72f826b90a0f69383590da3b62de94aeaf2e8b builds it: resolveSvmSpecSlot then the ladder's buildSwapV2, from that repository's test/svm/fixtures, with the user's accounts named owner, in and out. The amount goes between prefix and suffix as a u64 LE. Denali's two event-CPI accounts were appended from successful mainnet swaps after its upgrade at slot 454575418; its original twelve accounts and data are unchanged.",
+  "$comment": "Each venue's swap instruction as eco-incorp/sauce-recipes 0d72f826b90a0f69383590da3b62de94aeaf2e8b builds it: resolveSvmSpecSlot then the ladder's buildSwapV2, from that repository's test/svm/fixtures, with the user's accounts named owner, in and out. The amount goes between prefix and suffix as a u64 LE. Denali's two event-CPI accounts were appended from successful mainnet swaps after its upgrade at slot 454575418; its original twelve accounts and data are unchanged. LaunchLab's platform and creator fee vaults were re-derived with the program's seed prefixes (platform_fee_vault_seed, creator_fee_vault_seed) after its upgrade at slot 484231613; its other accounts and data are unchanged.",
   "vectors": {
     "raydium-cp-swap:7Juw:0to1": {
       "venue": "raydium-cp-swap",
