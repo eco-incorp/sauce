@@ -125,8 +125,6 @@ which the SDK exports as `@eco-incorp/sauce/compiler`.
 - Kitchen 1.5.2 keeps Pot addresses and `setRouter(address)`. On new dynamic Pots, the setter only
   accepts the Kitchen's current Router. Older fixed-Router and Shared Pots keep their release's engine.
 - Solana pins are unchanged.
-- `raydiumLaunchlab.fetchPoolConfig` now derives the platform and creator fee vaults with the program's
-  seeds, so LaunchLab swaps built from it work after LaunchLab's 2026-12-21 program upgrade.
 
 ### SauceScript
 
@@ -169,6 +167,9 @@ No language change.
   `unbounded` gains `least`, and `SvmComputeStop` gains `idle`. `routes.CompiledSauceProgram` gains
   `unheldRuns`, one entry per Phoenix or Meteora DLMM swap site: its account derivation and run
   count, or `null` when the program supplies the loop count at run time.
+- **Fixed (`@eco-incorp/sauce/svm`):** `raydiumLaunchlab.fetchPoolConfig` derives the platform and
+  creator fee vaults with the program's seeds, so LaunchLab swaps built from it work after
+  LaunchLab's 2026-12-21 program upgrade.
 
 ### The testing kit
 
