@@ -64,7 +64,10 @@ export interface V12ReleaseSet {
     readonly integrity: string;
     readonly compiler?: string;
   };
-  readonly "v12-evm": V12ReleasePin & { readonly engine: string | null };
+  readonly "v12-evm": V12ReleasePin & {
+    readonly engine: string | null;
+    readonly authentication?: "provenance";
+  };
   readonly "kitchen-evm": V12KitchenEvmPin;
   readonly "v12-svm": V12ReleasePin & { readonly engine: string | null };
   readonly "kitchen-svm": V12ReleasePin;

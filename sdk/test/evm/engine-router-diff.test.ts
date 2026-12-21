@@ -8,15 +8,12 @@
  * creation code the sync wrote, from then on. No chain.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { hexToBytes, type Hex } from "viem";
 
 import { encodedRouter, routerOnlyDiff } from "../../scripts/lib/engine-diff.mjs";
 import { v12ReleaseSet } from "../../src/deployments/index.js";
 import { legacyArtifactsDir } from "../release-arm.js";
-
-const ARTIFACTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../src/artifacts");
 
 const PUSH20 = 0x73;
 const BEFORE_ROUTER = "0x1111111111111111111111111111111111111111";
@@ -116,9 +113,9 @@ describe("routerOnlyDiff", () => {
 
 describe("the released engines", () => {
   it("engine 1.5.0 is engine 1.4.0 with only the fixed Router changed", () => {
-    const [installed, earlier] = [v12ReleaseSet(), v12ReleaseSet("2.6.3")];
+    const [installed, earlier] = [v12ReleaseSet("2.6.4"), v12ReleaseSet("2.6.3")];
     const files = {
-      after: join(ARTIFACTS, "V12RuntimeBytecode.json"),
+      after: join(legacyArtifactsDir("evm", "1.5.0"), "V12RuntimeBytecode.json"),
       before: join(legacyArtifactsDir("evm", "1.4.0"), "V12RuntimeBytecode.json"),
     };
     for (const file of Object.values(files)) {

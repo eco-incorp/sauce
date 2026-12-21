@@ -95,9 +95,9 @@ describe("Pot families", () => {
     const installed = v12DefaultPotFamily();
     expect(installed.scheme).toBe("create3");
     expect(installed.sets[0]).toBe(v12ReleaseSet());
-    // What the live Kitchen's `potInitCodeHash()` reports: keccak256 of the Pot's creation code.
+    // What the 1.5.2 Kitchen's `potInitCodeHash()` reports: keccak256 of the Pot's creation code.
     expect(installed.reportedHash).toBe(
-      "0x127f4d767a3585b9d2bb1a4d6ef3b46289cfa0452ac8323baf91fc8ffbcb03dc",
+      "0xc598af5a7e9690acef0ece61cf93e07735ab03ce9c03a7a682e7b0f1d4d295c0",
     );
     expect(installed.reportedHash).toBe(v12PotDerivation().initCodeHash.toLowerCase());
     expect(potFamilyRunsCompiler(installed)).toBe(true);
@@ -126,9 +126,14 @@ describe("Pot families", () => {
 describe("potReleaseSet", () => {
   const R1 = getAddress("0xcc5e707d3c063Faae1e0dAf2C6CBc2Fd076AE759");
   const R2 = getAddress("0xBbBaB15200b9031fB7Fd31811Cb62b6F83DF24e6");
+  const R3 = getAddress("0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2");
   const UNKNOWN_ROUTER = "0x000000000000000000000000000000000000dEaD" as Address;
   const family = v12DefaultPotFamily();
-  const [installed, earlier] = [v12ReleaseSet(), v12ReleaseSet("2.6.3")];
+  const [installed, earlier, previous] = [
+    v12ReleaseSet(),
+    v12ReleaseSet("2.6.3"),
+    v12ReleaseSet("2.6.4"),
+  ];
 
   it("potReleaseSet picks a fixed Router's release", () => {
     // A dynamic Pot's Router is storage, so its set is the family's first whatever it was minted
@@ -138,8 +143,10 @@ describe("potReleaseSet", () => {
     // A fixed-Router or Shared Pot runs on the engine built for the Router it was minted with.
     expect(potReleaseSet(family, "shared", R1)).toBe(earlier);
     expect(potReleaseSet(family, "private-fixed-router", R1)).toBe(earlier);
-    expect(potReleaseSet(family, "shared", R2)).toBe(installed);
-    expect(potReleaseSet(family, "private-fixed-router", R2)).toBe(installed);
+    expect(potReleaseSet(family, "shared", R2)).toBe(previous);
+    expect(potReleaseSet(family, "private-fixed-router", R2)).toBe(previous);
+    expect(potReleaseSet(family, "shared", R3)).toBe(installed);
+    expect(potReleaseSet(family, "private-fixed-router", R3)).toBe(installed);
     // Casing never matters.
     expect(potReleaseSet(family, "shared", R1.toLowerCase() as Address)).toBe(earlier);
     // A Router no release fixed names no set, and an unread one none either.
@@ -153,7 +160,8 @@ describe("potReleaseSet", () => {
     );
     // The engines: the one built for each Router, and the family's own for a dynamic Pot.
     expect(potEngineOf(family, "shared", R1)).toBe(getAddress(earlier["v12-evm"].engine!));
-    expect(potEngineOf(family, "shared", R2)).toBe(getAddress(installed["v12-evm"].engine!));
+    expect(potEngineOf(family, "shared", R2)).toBe(getAddress(previous["v12-evm"].engine!));
+    expect(potEngineOf(family, "shared", R3)).toBe(getAddress(installed["v12-evm"].engine!));
     expect(potEngineOf(family, "private", R1)).toBe(potFamilyEngine(family));
     expect(potEngineOf(family, "private", undefined)).toBe(potFamilyEngine(family));
     expect(potEngineOf(family, "shared", R1)).not.toBe(potEngineOf(family, "shared", R2));

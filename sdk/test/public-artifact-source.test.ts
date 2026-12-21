@@ -111,6 +111,7 @@ function privateCache(root: string, installed: Row, local: { quoteRouter: QuoteR
             creationCodeKeccak: assets["runtime.creation.hex"],
             gate: {
               scheme: gate.scheme,
+              authentication: gate.authentication,
               kitchen: gate.kitchen,
               fixedRouter: gate.fixedRouter,
               potProxyInitCodeHash: gate.potProxyInitCodeHash,
@@ -162,6 +163,7 @@ interface DeploymentsFile {
 
 /** The fields of V12EngineGate.json a scenario changes. */
 interface GateFile {
+  authentication?: string;
   fixedRouter: string;
   scheme: string;
 }
@@ -247,6 +249,10 @@ function fixture(scenario?: string, sourceKind: "npm" | "private" = "npm") {
       deploymentsFile((d) => {
         d.evm.contracts.router.address = OTHER;
       }),
+    "gate authentication changed": () =>
+      gateFile((g) => {
+        delete g.authentication;
+      }),
     "gate Router changed": () =>
       gateFile((g) => {
         g.fixedRouter = OTHER;
@@ -328,6 +334,11 @@ function fixture(scenario?: string, sourceKind: "npm" | "private" = "npm") {
     writeFileSync(join(keptContents, "artifacts", KEPT_ENGINE), "0x00\n");
   }
   keptRow.npm = { version: "0.0.3", integrity: pack("kept", "0.0.3") };
+  // The preceding SDK's artifacts are also used for legacy 1.5.0 Pots.
+  const previous = local.releases.find((row) => row.compiler === "2.6.4")!;
+  const previousArchive = `node_modules/.cache/sauce-engine-releases/npm/sauce-${previous.npm!.version}/package.tgz`;
+  mkdirSync(dirname(join(root, previousArchive)), { recursive: true });
+  symlinkSync(join(repo, previousArchive), join(root, previousArchive));
   if (scenario === "earlier row without a public version") {
     earlier.npm = { compiler: "2.6.1" } as Row["npm"];
   }
@@ -527,7 +538,8 @@ describe("the public source holds the release to its row's identities and to its
   // the deployments the tarball carries.
   it.each([
     ["Router changed", "Router"],
-    ["gate Router changed", "Router"],
+    ["gate Router changed", "Engine gate profile"],
+    ["gate authentication changed", "Engine gate profile"],
     ["gate scheme changed", "CREATE3 scheme"],
     ["Pot scheme changed", "CREATE3 scheme"],
     ["Pot deployer changed", "CREATE3 scheme"],

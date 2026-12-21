@@ -243,19 +243,21 @@ describeEvm("the Pot's Router, and swaps a generation-4 Router pays", () => {
         expect(await sendAs(OWNER, sauce.kitchen, kitchenSwitch(sauce.router))).toBe("success");
         expect(await potRouterUpdate(publicClient, sauce.pot)).toBeUndefined();
 
-        // A Pot its owner moved onto another Router gets the switch back to the release's: the
-        // owner's call alone.
-        expect(
-          await sendAs(
-            OWNER,
-            sauce.pot,
-            encodeFunctionData({ abi: v12PotAbi, args: [next], functionName: "setRouter" }),
-          ),
-        ).toBe("success");
-        expect(await potRouter(sauce.pot)).toBe(getAddress(next));
-        const update = await potRouterUpdate(publicClient, sauce.pot);
+        // A new Pot refuses a Router other than the Kitchen's current Router, even for its owner.
+        const offKitchen = encodeFunctionData({
+          abi: v12PotAbi,
+          args: [next],
+          functionName: "setRouter",
+        });
+        expect(await revertOf(OWNER.address, sauce.pot, offKitchen)).toBe(
+          encodeErrorResult({ abi: v12PotAbi, errorName: "UnapprovedRouter", args: [next] }),
+        );
+        expect(await potRouter(sauce.pot)).toBe(sauce.router);
+
+        // The Pot minted during the Kitchen's switch can still move to its current Router.
+        const update = await potRouterUpdate(publicClient, fresh);
         expect(update).toEqual({
-          to: sauce.pot,
+          to: fresh,
           data: encodeFunctionData({
             abi: v12PotAbi,
             args: [sauce.router],
@@ -263,17 +265,15 @@ describeEvm("the Pot's Router, and swaps a generation-4 Router pays", () => {
           }),
         });
 
-        // Anyone but the owner is refused with NotOwner().
-        const refusal = await revertOf(STRANGER.address, update!.to, update!.data);
+        // The harness owner does not own the fresh Pot.
+        const refusal = await revertOf(OWNER.address, update!.to, update!.data);
         expect(decodeErrorResult({ abi: v12PotAbi, data: refusal! }).errorName).toBe("NotOwner");
-        expect(await sendAs(STRANGER, update!.to, update!.data)).toBe("reverted");
-        expect(await potRouter(sauce.pot)).toBe(getAddress(next));
+        expect(await sendAs(OWNER, update!.to, update!.data)).toBe("reverted");
+        expect(await potRouter(fresh)).toBe(getAddress(next));
 
-        // The owner signs it; the Pot is back on the release's Router for the swaps below, and
-        // says so.
-        expect(await sendAs(OWNER, update!.to, update!.data)).toBe("success");
-        expect(await potRouter(sauce.pot)).toBe(sauce.router);
-        expect(await potRouterUpdate(publicClient, sauce.pot)).toBeUndefined();
+        expect(await sendAs(STRANGER, update!.to, update!.data)).toBe("success");
+        expect(await potRouter(fresh)).toBe(sauce.router);
+        expect(await potRouterUpdate(publicClient, fresh)).toBeUndefined();
         expect(POT_SALT).not.toBe(salt);
       },
     );

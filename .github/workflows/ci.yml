@@ -16,23 +16,12 @@ name: CI
 # result `publish.yml` gates on through `workflow_call`.
 
 on:
-  pull_request:
-  push:
-    branches: [main]
-  # Callable, so publish.yml can gate on these exact steps instead of copying them. A copy would
-  # drift, and a gate that has drifted is the thing being fixed here.
+  # Inherit the caller's explicit permissions. checks.yml grants package access only
+  # to internal PRs and main pushes; publish.yml grants it for the release gate.
   workflow_call:
 
-# `packages: read` is what lets the built-in GITHUB_TOKEN pull the v12 engine artifacts from
-# GHCR. It is not a default worth relying on: an org that sets restricted default permissions
-# would otherwise fail the sync with a 403 that reads like a missing grant.
-permissions:
-  contents: read
-  packages: read
-
 # Resolve repository variables in workflow scope; composite actions do not expose `vars`. GitHub
-# passes no repository variable to a fork's pull request, so a fork's run (the condition
-# `.github/actions/setup` takes the public engine artifacts on) gets the variable's same public,
+# passes no repository variable to a fork's pull request, so a fork's run gets the same public,
 # keyless JSON as this literal instead: change the two together. Nothing shipped carries it.
 env:
   CHAIN_FIXTURE_RPC_CONFIG: ${{ (github.event.pull_request.head.repo.fork == true || github.repository_owner != 'eco-incorp') && '{"1":"https://ethereum-rpc.publicnode.com","10":"https://optimism-rpc.publicnode.com","8453":"https://base-rpc.publicnode.com","43114":"https://avalanche-c-chain-rpc.publicnode.com","1399811149":"https://solana-rpc.publicnode.com"}' || vars.CHAIN_FIXTURE_RPC_CONFIG }}
@@ -46,6 +35,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
 
       # The tests too: `typecheck` also checks sdk/tsconfig.test.json. sdk/tsconfig.json's `include`
@@ -146,6 +137,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/build
 
@@ -231,6 +224,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/build
 
@@ -249,6 +244,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/build
 
@@ -259,11 +256,30 @@ jobs:
   # lists in alsoRunsOn (src/artifacts/legacy/, written by the sync): the evidence for a claim the SDK
   # makes for every program it compiles, one job per version. sdk/test/legacy-arm.test.ts holds
   # these jobs to that row.
+  legacy-evm-1-5-0:
+    name: Engine e2e on v12-evm 1.5.0 (alsoRunsOn)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/build
+
+      - name: SDK — EVM execution suites on engine 1.5.0
+        run: pnpm --filter './sdk' test:evm-legacy 1.5.0
+
+      - name: Actions — exec and mainnet-state suites on engine 1.5.0
+        run: pnpm --filter './actions' test:evm-legacy 1.5.0
+
+      - name: MCP — chain suites on engine 1.5.0
+        run: pnpm --filter './mcp' test:evm-legacy 1.5.0
+
   legacy-evm-1-4-0:
     name: Engine e2e on v12-evm 1.4.0 (alsoRunsOn)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/build
 
@@ -281,6 +297,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/build
 
@@ -298,6 +316,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/build
 
@@ -312,6 +332,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/build
 
@@ -328,6 +350,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/build
 
@@ -353,6 +377,7 @@ jobs:
         actions-mainnet,
         mcp-and-dev-tools,
         packed,
+        legacy-evm-1-5-0,
         legacy-evm-1-4-0,
         legacy-evm-1-3-0,
         legacy-svm-1-4-0,
