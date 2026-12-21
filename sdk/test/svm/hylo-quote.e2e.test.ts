@@ -1,0 +1,181 @@
+/**
+ * Hylo's emitted quote, EXECUTED on the released engine against the live USDC pair, collateral vault
+ * and USDC/USD feed (test/svm/fixtures/hylo-upgraded, slot 484279770), and held to `referenceQuote`,
+ * its TypeScript mirror. `venues/hylo.test.ts` only compiles the fragment; compiling proves nothing
+ * about the redeem's clamp at the vault's reserve floor, which the program refuses above.
+ *
+ * GATED on the engine artifacts like every engine-executing suite, and a hard failure without them
+ * in CI (`engine-harness.ts`).
+ */
+import { dirname, join } from "path";
+import { fileURLToPath } from "url";
+import {
+  hylo,
+  hyloRedeemCapacity,
+  liveStateFrom,
+  USDC_COLLATERAL_VAULT,
+  USDC_PAIR_ACCOUNT,
+  USDC_USD_PYTH_FEED,
+} from "../../src/svm/venues/hylo/index.js";
+import type { HyloPoolConfig } from "../../src/svm/venues/hylo/index.js";
+import type { AccountBytesMap } from "../../src/svm/venues/types.js";
+import { compileSvm, wrapQuoteMain } from "./rs-compile.js";
+import { fixtureBytesMap, fixtureData, fixtureLoader, loadFixtures } from "./fixtures.js";
+import type { AccountFixture } from "./fixtures.js";
+import {
+  describeSvm,
+  execute,
+  expectOk,
+  loadFixtureAccounts,
+  startEngine,
+  toBigInt,
+} from "./engine-harness.js";
+import type { EngineHarness, ExecutableOutput } from "./engine-harness.js";
+
+const FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "hylo-upgraded");
+const fixtures = loadFixtures(FIXTURE_DIR);
+const HUGE = 1_000_000_000_000_000n;
+const FLOOR = 300_000_000_000n;
+
+// The UsdcPair's virtual supply, the vault's SPL amount and the reserve floor's exponent byte.
+const PAIR_VIRTUAL_SUPPLY = 36;
+const PAIR_RESERVE_FLOOR_EXP = 90;
+const VAULT_AMOUNT = 64;
+const PYTH_PRICE = 73;
+
+const setU64 = (data: Uint8Array, offset: number, value: bigint): void => {
+  new DataView(data.buffer).setBigUint64(offset, value, true);
+};
+
+describeSvm("hylo emitQuote, executed on the engine", () => {
+  let harness: EngineHarness;
+
+  beforeAll(async () => {
+    harness = await startEngine(1_797_873_187n);
+    // Every account the quote reads (the pair, the oracle and the vault) must exist in the bank.
+    loadFixtureAccounts(harness, fixtures);
+  });
+
+  /** One account's fixture bytes with `mutate` applied, loaded into the bank in place. */
+  const setAccount = (address: string, mutate: (data: Uint8Array) => void): Uint8Array => {
+    const fixture = fixtures.find((candidate) => candidate.address === address) as AccountFixture;
+    const data = fixtureData(fixture);
+    mutate(data);
+    const doctored: AccountFixture = {
+      ...fixture,
+      base64Data: Buffer.from(data).toString("base64"),
+    };
+    loadFixtureAccounts(harness, [doctored]);
+    return data;
+  };
+
+  /**
+   * The live pair and vault, with the virtual supply (when given) and the floor's exponent byte
+   * (when given) overwritten, and the vault holding `vault`. Returns the referenceQuote state.
+   */
+  const scenario = (
+    vault: bigint,
+    options: { virtualSupply?: bigint; floorExpByte?: number; price?: bigint } = {},
+  ): AccountBytesMap => {
+    const pair = setAccount(USDC_PAIR_ACCOUNT, (data) => {
+      if (options.virtualSupply !== undefined)
+        setU64(data, PAIR_VIRTUAL_SUPPLY, options.virtualSupply);
+      if (options.floorExpByte !== undefined) data[PAIR_RESERVE_FLOOR_EXP] = options.floorExpByte;
+    });
+    const collateral = setAccount(USDC_COLLATERAL_VAULT, (data) =>
+      setU64(data, VAULT_AMOUNT, vault),
+    );
+    const pyth = setAccount(USDC_USD_PYTH_FEED, (data) => {
+      if (options.price !== undefined) setU64(data, PYTH_PRICE, options.price);
+    });
+    return {
+      ...fixtureBytesMap(fixtures),
+      [USDC_PAIR_ACCOUNT]: pair,
+      [USDC_COLLATERAL_VAULT]: collateral,
+      [USDC_USD_PYTH_FEED]: pyth,
+    };
+  };
+
+  const configOf = async (direction: "aToB" | "bToA"): Promise<HyloPoolConfig> => ({
+    ...((await hylo.fetchPoolConfig(fixtureLoader(fixtures), USDC_PAIR_ACCOUNT)) as HyloPoolConfig),
+    direction,
+  });
+
+  const executed = async (cfg: HyloPoolConfig, amountIn: bigint): Promise<bigint> => {
+    const { bytecode, manifest } = compileSvm(
+      wrapQuoteMain(3, hylo.emitQuote(cfg, 0, amountIn), "q0"),
+    );
+    const result = expectOk(
+      await execute(harness, { bytecode, manifest } as ExecutableOutput, {
+        acc0: USDC_PAIR_ACCOUNT,
+        acc1: USDC_USD_PYTH_FEED,
+        acc2: USDC_COLLATERAL_VAULT,
+      }),
+    );
+    return toBigInt(result.returnData);
+  };
+
+  const mirror = (cfg: HyloPoolConfig, state: AccountBytesMap, amountIn: bigint): bigint =>
+    hylo.referenceQuote!(cfg, state, amountIn, 0n);
+
+  it("quotes the mint as the mirror does on the live pair", async () => {
+    const state = scenario(1n);
+    const cfg = await configOf("aToB");
+    for (const amountIn of [1_000_000n, 100_000_000n]) {
+      expect(await executed(cfg, amountIn)).toBe(mirror(cfg, state, amountIn));
+    }
+  });
+
+  it("quotes the redeem at zero while the live vault holds one base unit below its floor", async () => {
+    const state = scenario(1n);
+    const cfg = await configOf("bToA");
+    expect(await executed(cfg, 1_000_000n)).toBe(0n);
+    expect(mirror(cfg, state, 1_000_000n)).toBe(0n);
+  });
+
+  it("holds the redeem to the vault's headroom above its floor, as the mirror does", async () => {
+    const state = scenario(400_000_000_000n, { virtualSupply: HUGE });
+    const cfg = await configOf("bToA");
+    const cap = hyloRedeemCapacity(liveStateFrom(state), cfg.priceScale);
+    expect(cap).toBeGreaterThan(0n);
+    const atCap = await executed(cfg, cap);
+    expect(atCap).toBeGreaterThan(0n);
+    expect(atCap).toBe(mirror(cfg, state, cap));
+    // Above the capacity the fragment saturates at the capacity's quote, as the mirror does.
+    expect(await executed(cfg, cap + 1n)).toBe(atCap);
+    expect(await executed(cfg, cap + 1n)).toBe(mirror(cfg, state, cap + 1n));
+  });
+
+  it("quotes the redeem at zero at the floor and below it", async () => {
+    const cfg = await configOf("bToA");
+    for (const vault of [FLOOR, FLOOR - 1n]) {
+      const state = scenario(vault, { virtualSupply: HUGE });
+      expect(await executed(cfg, 1_000_000n)).toBe(mirror(cfg, state, 1_000_000n));
+      expect(await executed(cfg, 1_000_000n)).toBe(0n);
+    }
+  });
+
+  it("settles the redeem at par, less the redeem fee, as the program does", async () => {
+    const state = scenario(400_000_000_000n, { virtualSupply: HUGE });
+    const cfg = await configOf("bToA");
+    expect(await executed(cfg, 1_000_000n)).toBe(998_000n);
+    expect(mirror(cfg, state, 1_000_000n)).toBe(998_000n);
+  });
+
+  it("pays the redeem at the par band's edge, and refuses it one raw unit past it", async () => {
+    const cfg = await configOf("bToA");
+    const edge = scenario(400_000_000_000n, { virtualSupply: HUGE, price: 99_900_000n });
+    expect(await executed(cfg, 1_000_000n)).toBe(998_000n);
+    expect(mirror(cfg, edge, 1_000_000n)).toBe(998_000n);
+    const outside = scenario(400_000_000_000n, { virtualSupply: HUGE, price: 99_899_999n });
+    expect(await executed(cfg, 1_000_000n)).toBe(0n);
+    expect(mirror(cfg, outside, 1_000_000n)).toBe(0n);
+  });
+
+  it("quotes the redeem at zero when the floor's exponent is not -6", async () => {
+    const state = scenario(400_000_000_000n, { virtualSupply: HUGE, floorExpByte: 0 });
+    const cfg = await configOf("bToA");
+    expect(await executed(cfg, 1_000_000n)).toBe(0n);
+    expect(mirror(cfg, state, 1_000_000n)).toBe(0n);
+  });
+});

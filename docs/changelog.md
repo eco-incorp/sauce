@@ -169,7 +169,8 @@ No language change.
   count, or `null` when the program supplies the loop count at run time.
 - **Fixed (`@eco-incorp/sauce/svm`):** `hylo.fetchPoolConfig` reads the Hylo exchange account at its
   new 639-byte size; it refused every account on mainnet after Hylo's on-chain migration grew it
-  from 511 bytes.
+  from 511 bytes; its redeem charges the redeem fee, settles at par inside the par band and quotes no
+  more than the USDC vault pays above its reserve floor.
 
 ### The testing kit
 
