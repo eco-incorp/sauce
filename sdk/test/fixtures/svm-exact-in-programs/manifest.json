@@ -246,8 +246,8 @@
       "name": "deriverse",
       "programId": "DRVSpZ2YUYYKgZP8XtLhAGtT1zYSCKzeHfb4DgRnrgqD",
       "file": "deriverse.so.gz",
-      "sha256": "10c08e4cb293b9cd702828091afec1a5b8d64625eff9424c6cdd1e01f3eb443b",
-      "redeploySlot": 475835000
+      "sha256": "75379eb0373f9653f39888b4c0411db22b03e0ff8256586fa366d4837d86991f",
+      "redeploySlot": 484280923
     },
     {
       "name": "goonfi-v2",
