@@ -63,38 +63,35 @@ The SDK's 0.99.x releases included breaking changes in patch versions. Read each
 
 ## Which versions work together
 
-**Before publishing the unreleased SDK:** deploy the 1.5.2 EVM stack on every supported chain.
-Run the live release gate and verify that engine 1.5.0 still has code on every chain that ran it.
-Publish only after both checks pass. Until 1.5.2 is live on a chain, deploying and cooking with
-a new Pot there can fail.
+Each SDK release and the five releases it pins:
 
-| SDK        | Compiler | v12-evm | kitchen-evm | v12-svm | kitchen-svm |
-| ---------- | -------- | ------- | ----------- | ------- | ----------- |
-| Unreleased | 2.6.5    | 1.5.2   | 1.5.2       | 1.4.1   | 1.1.0       |
-| 1.2.1      | 2.6.4    | 1.5.0   | 1.5.0       | 1.4.1   | 1.1.0       |
-| 1.2.0      | 2.6.4    | 1.5.0   | 1.5.0       | 1.4.1   | 1.1.0       |
-| 1.1.0      | 2.6.3    | 1.4.0   | 1.4.0       | 1.4.1   | 1.1.0       |
-| None       | 2.6.2    | 1.3.0   | 1.3.0       | 1.4.0   | 1.1.0       |
-| 1.0.0      | 2.6.1    | 1.3.0   | 1.3.0       | 1.4.0   | 1.1.0       |
-| 0.99.18    | 2.6.1    | 1.3.0   | 1.3.0       | 1.4.0   | 1.1.0       |
-| 0.99.17    | 2.6.1    | 1.3.0   | 1.3.0       | 1.4.0   | 1.1.0       |
-| 0.99.16    | 2.6.0    | 1.3.0   | 1.3.0       | 1.4.0   | 1.1.0       |
-| 0.99.15    | 2.5.0    | 1.2.0   | 1.2.0       | 1.3.0   | 1.0.0       |
-| 0.99.14    | 2.5.0    | 1.2.0   | 1.2.0       | 1.3.0   | 1.0.0       |
-| 0.99.13    | 2.5.0    | 1.2.0   | 1.2.0       | 1.3.0   | 1.0.0       |
-| 0.99.12    | 2.5.0    | 1.2.0   | 1.2.0       | 1.3.0   | 1.0.0       |
-| 0.99.11    | 2.5.0    | 1.2.0   | 1.2.0       | 1.3.0   | 1.0.0       |
-| 0.99.10    | 2.5.0    | 1.2.0   | 1.2.0       | 1.3.0   | 1.0.0       |
-| 0.99.9     | 2.5.0    | 1.2.0   | 1.2.0       | 1.3.0   | 1.0.0       |
-| 0.99.8     | 2.4.0    | 1.1.0   | 1.1.0       | 1.3.0   | 1.0.0       |
-| 0.99.7     | 2.4.0    | 1.1.0   | 1.1.0       | 1.3.0   | 1.0.0       |
-| 0.99.6     | 2.4.0    | 1.1.0   | 1.1.0       | 1.3.0   | 1.0.0       |
-| 0.99.5     | 2.4.0    | 1.1.0   | 1.1.0       | 1.3.0   | 1.0.0       |
-| 0.99.4     | 2.3.0    | 1.0.1   | 1.0.0       | 1.2.0   | 1.0.0       |
-| 0.99.3     | 2.3.0    | 1.0.1   | 1.0.0       | 1.1.0   | 1.0.0       |
-| 0.99.2     | 2.3.0    | 1.0.1   | 1.0.0       | 1.0.1   | 1.0.0       |
-| 0.99.1     | 2.2.1    | 1.0.0   | 1.0.0       | 1.0.0   | 1.0.0       |
-| 0.99.0     | 2.2.0    | 0.8.0   | 0.5.0       | 0.8.0   | 0.4.0       |
+| SDK     | Compiler | v12-evm | kitchen-evm | v12-svm | kitchen-svm |
+| ------- | -------- | ------- | ----------- | ------- | ----------- |
+| 1.3.0   | 2.6.5    | 1.5.2   | 1.5.2       | 1.4.1   | 1.1.0       |
+| 1.2.1   | 2.6.4    | 1.5.0   | 1.5.0       | 1.4.1   | 1.1.0       |
+| 1.2.0   | 2.6.4    | 1.5.0   | 1.5.0       | 1.4.1   | 1.1.0       |
+| 1.1.0   | 2.6.3    | 1.4.0   | 1.4.0       | 1.4.1   | 1.1.0       |
+| None    | 2.6.2    | 1.3.0   | 1.3.0       | 1.4.0   | 1.1.0       |
+| 1.0.0   | 2.6.1    | 1.3.0   | 1.3.0       | 1.4.0   | 1.1.0       |
+| 0.99.18 | 2.6.1    | 1.3.0   | 1.3.0       | 1.4.0   | 1.1.0       |
+| 0.99.17 | 2.6.1    | 1.3.0   | 1.3.0       | 1.4.0   | 1.1.0       |
+| 0.99.16 | 2.6.0    | 1.3.0   | 1.3.0       | 1.4.0   | 1.1.0       |
+| 0.99.15 | 2.5.0    | 1.2.0   | 1.2.0       | 1.3.0   | 1.0.0       |
+| 0.99.14 | 2.5.0    | 1.2.0   | 1.2.0       | 1.3.0   | 1.0.0       |
+| 0.99.13 | 2.5.0    | 1.2.0   | 1.2.0       | 1.3.0   | 1.0.0       |
+| 0.99.12 | 2.5.0    | 1.2.0   | 1.2.0       | 1.3.0   | 1.0.0       |
+| 0.99.11 | 2.5.0    | 1.2.0   | 1.2.0       | 1.3.0   | 1.0.0       |
+| 0.99.10 | 2.5.0    | 1.2.0   | 1.2.0       | 1.3.0   | 1.0.0       |
+| 0.99.9  | 2.5.0    | 1.2.0   | 1.2.0       | 1.3.0   | 1.0.0       |
+| 0.99.8  | 2.4.0    | 1.1.0   | 1.1.0       | 1.3.0   | 1.0.0       |
+| 0.99.7  | 2.4.0    | 1.1.0   | 1.1.0       | 1.3.0   | 1.0.0       |
+| 0.99.6  | 2.4.0    | 1.1.0   | 1.1.0       | 1.3.0   | 1.0.0       |
+| 0.99.5  | 2.4.0    | 1.1.0   | 1.1.0       | 1.3.0   | 1.0.0       |
+| 0.99.4  | 2.3.0    | 1.0.1   | 1.0.0       | 1.2.0   | 1.0.0       |
+| 0.99.3  | 2.3.0    | 1.0.1   | 1.0.0       | 1.1.0   | 1.0.0       |
+| 0.99.2  | 2.3.0    | 1.0.1   | 1.0.0       | 1.0.1   | 1.0.0       |
+| 0.99.1  | 2.2.1    | 1.0.0   | 1.0.0       | 1.0.0   | 1.0.0       |
+| 0.99.0  | 2.2.0    | 0.8.0   | 0.5.0       | 0.8.0   | 0.4.0       |
 
 **None** marks compiler 2.6.2, which no SDK release installs. Its row is the set SDK 1.1.0's
 network defaults used by mistake (see 1.2.0); it is kept because its engines still run Pots made
@@ -120,16 +117,31 @@ which the SDK exports as `@eco-incorp/sauce/compiler`.
 
 ## Unreleased
 
-- Compiler 2.6.5 rejects empty ABI tuple shapes at compile time.
-- Engine 1.5.2 validates `TRY` return boundaries and uses CREATE3 provenance authentication.
-- Kitchen 1.5.2 keeps Pot addresses and `setRouter(address)`. On new dynamic Pots, the setter only
-  accepts the Kitchen's current Router. Older fixed-Router and Shared Pots keep their release's engine.
-- Solana pins are unchanged.
+Same compiler and engines as 1.3.0.
 
 ### SauceScript
 
 - **Removed** (EVM): Ronin (chain id 2020), shut down on 2026-12-21, and with it the `Ronin`
   chain name. A program can no longer be compiled for it.
+
+**Also breaking:** the package root no longer exports `Ronin`, and the `sauce` command and the MCP
+server no longer accept `ronin` or `2020` as a chain.
+
+## SDK 1.3.0 — 2026-12-22
+
+Compiler 2.6.5, v12-evm 1.5.2, kitchen-evm 1.5.2, v12-svm 1.4.1 and kitchen-svm 1.1.0. New since
+1.2.1: compiler 2.6.5 (from 2.6.4), and v12-evm 1.5.2 and kitchen-evm 1.5.2 (both from 1.5.0). The
+Solana releases are unchanged.
+
+### SauceScript
+
+- **Now refused (EVM): an empty tuple in `abi.encode` or in an `abi.decode` shape.** `abi.encode({})`,
+  `abi.encode([{}])` and `abi.decode(data, ["{}"])` compiled before, though an empty tuple has no ABI
+  encoding. The error is
+  `an empty tuple is not supported as an ABI type; a tuple must have at least one field`.
+- **Now refused (EVM and Solana): importing a contract ABI in which a function takes or returns a
+  tuple with no fields.** The error names the file, the function and the type. An empty tuple the
+  program keeps to itself still compiles.
 
 ### The `sauce` command and the MCP server
 
@@ -168,6 +180,23 @@ which the SDK exports as `@eco-incorp/sauce/compiler`.
   `unbounded` gains `least`, and `SvmComputeStop` gains `idle`. `routes.CompiledSauceProgram` gains
   `unheldRuns`, one entry per Phoenix or Meteora DLMM swap site: its account derivation and run
   count, or `null` when the program supplies the loop count at run time.
+- **Fixed (`@eco-incorp/sauce/svm`):** `raydiumLaunchlab.fetchPoolConfig` derives the platform and
+  creator fee vaults with the program's seeds, so LaunchLab swaps built from it work after
+  LaunchLab's 2026-12-21 program upgrade.
+- **Fixed (`@eco-incorp/sauce/svm`):** `hylo.fetchPoolConfig` reads the Hylo exchange account at its
+  new 639-byte size (`HYLO_ACCOUNT_SIZE`, 511 before); it refused every account on mainnet after
+  Hylo's on-chain migration grew it, and now refuses one of the old size. Its redeem follows the
+  upgraded program: `hyloRedeemOut` charges the redeem fee and pays at par inside the oracle's par
+  band, `hyloRedeemCapacity` is the largest input, never above a u64, whose payout fits what the USDC
+  vault holds above its reserve floor, the pair's virtual stablecoin supply and the hyUSD mint's
+  supply, and whose fee fits the room left in the hyUSD fee vault (the last two match
+  sauce-recipes; the program has not
+  been measured to refuse at them), and the quote is 0 outside the
+  par band, past the oracle's confidence tolerance and above the capacity, where
+  `hylo.referenceQuote` quoted the capacity's payout. The state the two redeem helpers take now also
+  carries the pair's redeem fee, par band, confidence tolerance and reserve floor, and the hyUSD
+  mint's supply and the hyUSD fee vault's balance. On the live state neither new bound applies, so
+  no quote moves.
 
 ### The testing kit
 
@@ -175,8 +204,14 @@ which the SDK exports as `@eco-incorp/sauce/compiler`.
   command and reserve compute for each Phoenix and Meteora DLMM swap. Near the compute cap, a
   cook may hold or skip different pools than it did in 1.2.1.
 
-**Also breaking:** the package root no longer exports `Ronin`, and the `sauce` command and the MCP
-server no longer accept `ronin` or `2020` as a chain.
+### Compiler and engines
+
+- **Compiler 2.6.4 → 2.6.5:** refuses empty ABI tuples (see SauceScript above).
+- **v12-evm 1.5.0 → 1.5.2:** validates `TRY` return boundaries and uses CREATE3 provenance
+  authentication.
+- **kitchen-evm 1.5.0 → 1.5.2:** keeps Pot addresses and `setRouter(address)`. On new dynamic Pots,
+  the setter only accepts the Kitchen's current Router. Older fixed-Router and Shared Pots keep
+  their release's engine.
 
 ## SDK 1.2.1 — 2026-12-11
 

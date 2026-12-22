@@ -192,6 +192,8 @@
         "sdk/test/svm/distributed-swap.e2e.test.ts",
         "sdk/test/svm/entry-arguments.e2e.test.ts",
         "sdk/test/svm/huma-quote.e2e.test.ts",
+        "sdk/test/svm/hylo-quote.e2e.test.ts",
+        "sdk/test/svm/hylo-redeem-elf.e2e.test.ts",
         "sdk/test/svm/perena-quote.e2e.test.ts",
         "sdk/test/svm/pot-identity.e2e.test.ts",
         "sdk/test/svm/signed-integers.e2e.test.ts",

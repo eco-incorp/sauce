@@ -214,7 +214,7 @@
       "name": "riptide",
       "programId": "riptK81hDxhe5pW5jSzSM9iRA8azgEgLJ4dXkPtBS7j",
       "file": "riptide.so.gz",
-      "sha256": "a5e64b85e512d4684730d996098c0409190624fb1889f1c21cce36fab56b1630"
+      "sha256": "c1e4a4fe552af882533389244d5e9962a7c0e706661d150299bd7d54127f3cd2"
     },
     {
       "name": "denali",
@@ -246,8 +246,8 @@
       "name": "deriverse",
       "programId": "DRVSpZ2YUYYKgZP8XtLhAGtT1zYSCKzeHfb4DgRnrgqD",
       "file": "deriverse.so.gz",
-      "sha256": "10c08e4cb293b9cd702828091afec1a5b8d64625eff9424c6cdd1e01f3eb443b",
-      "redeploySlot": 475835000
+      "sha256": "75379eb0373f9653f39888b4c0411db22b03e0ff8256586fa366d4837d86991f",
+      "redeploySlot": 484280923
     },
     {
       "name": "goonfi-v2",
@@ -260,7 +260,7 @@
       "name": "raydium-launchlab",
       "programId": "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj",
       "file": "raydium-launchlab.so.gz",
-      "sha256": "959e2332b7d98f41e272b9accbebbe33544f8e526a36de5f3c585e8f376978ea"
+      "sha256": "2411580d371c1e4945d030907dc78ac512682d855be99456267767b2b4ca40d4"
     },
     {
       "name": "virtuals",
@@ -346,6 +346,13 @@
       "file": "hylo.so.gz",
       "sha256": "64b9abb77df359aca5705eb0c8bd4c75eb7f241cc35e88f2d42c8e5d74a7ab84",
       "redeploySlot": 465473117
+    },
+    {
+      "name": "hylo-upgraded",
+      "programId": "HYEXCHtHkBagdStcJCp3xbbb9B7sdMdWXFNj6mdsG4hn",
+      "file": "hylo-upgraded.so.gz",
+      "sha256": "a201e7c87edcd8a8226e1d28096820165ba016f04f956642e67dce5a3a9c37eb",
+      "redeploySlot": 484009318
     },
     {
       "name": "hylo-stability-pool",
