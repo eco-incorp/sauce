@@ -123,7 +123,13 @@ Solana releases are unchanged.
 
 ### SauceScript
 
-No language change.
+- **Now refused (EVM): an empty tuple in `abi.encode` or in an `abi.decode` shape.** `abi.encode({})`,
+  `abi.encode([{}])` and `abi.decode(data, ["{}"])` compiled before, though an empty tuple has no ABI
+  encoding. The error is
+  `an empty tuple is not supported as an ABI type; a tuple must have at least one field`.
+- **Now refused (EVM and Solana): importing a contract ABI in which a function takes or returns a
+  tuple with no fields.** The error names the file, the function and the type. An empty tuple the
+  program keeps to itself still compiles.
 
 ### The `sauce` command and the MCP server
 
@@ -188,7 +194,7 @@ No language change.
 
 ### Compiler and engines
 
-- **Compiler 2.6.4 → 2.6.5:** rejects empty ABI tuple shapes at compile time.
+- **Compiler 2.6.4 → 2.6.5:** refuses empty ABI tuples (see SauceScript above).
 - **v12-evm 1.5.0 → 1.5.2:** validates `TRY` return boundaries and uses CREATE3 provenance
   authentication.
 - **kitchen-evm 1.5.0 → 1.5.2:** keeps Pot addresses and `setRouter(address)`. On new dynamic Pots,
