@@ -6,7 +6,12 @@
 import { address, type Address } from "@solana/kit";
 
 import { requireChain } from "../src/chains/canonical.js";
-import { svmRanOutOfUnits, svmStopLines, svmStopsJson } from "../src/cli/svm-stops.js";
+import {
+  reservedFits,
+  svmRanOutOfUnits,
+  svmStopLines,
+  svmStopsJson,
+} from "../src/cli/svm-stops.js";
 import { compileSauceProgram } from "../src/routes/sauce-route.js";
 import { resolveSvmAccountName } from "../src/svm/account-names.js";
 import {
@@ -219,6 +224,8 @@ describe("the cook's builder's model of a swap at a price", () => {
             budget: ONE,
             fixed: { units: 0, measured: false },
             headroom: 0,
+            dlmmUnreserved: 0,
+            floor: 0,
           },
           { kind: "ranked" },
         ).computeStops,
@@ -423,9 +430,24 @@ describe("compute allocation", () => {
     }
     return accounts;
   };
-  const programStops = async (body: string) => {
+  const programStops = async (
+    body: string,
+    scale?: number,
+    ranked = true,
+    limits: Readonly<Record<string, bigint>> = { cremaLimit, orcaLimit },
+  ) => {
     const p = compile(body);
-    return svmProgramStops(p, chain, await accountsOf(p), { cremaLimit, orcaLimit }, load);
+    return svmProgramStops(
+      p,
+      chain,
+      await accountsOf(p),
+      limits,
+      load,
+      undefined,
+      scale,
+      undefined,
+      ranked,
+    );
   };
   const sites = (pools: readonly SvmStopPool[]) =>
     pools.map((p, i) => ({ name: `site${i}`, runs: p.runs ?? 1, pool: p }));
@@ -625,10 +647,141 @@ describe("compute allocation", () => {
     expect(p.stops[0]!.share).toBeGreaterThan(0);
   });
 
-  it("reserves DLMM's own ceiling before deciding whether Crema can trade", async () => {
+  it("budgets Crema beside one DLMM swap without the DLMM ceiling, so it trades", async () => {
     const p = (await programStops(repeats(cremaSwap, 1) + repeats(dlmmSwap, 1)))!;
-    expect(p.fixed.units).toBe(SVM_COOK_FIXED + SVM_SWAP_PINNED + SVM_SWAP_UNHELD_DLMM);
-    expect(p.pinned).toEqual([p.stops[0]!.name]);
+    expect(p.fixed.units).toBe(SVM_COOK_FIXED + SVM_CREMA_SWAP_FIXED);
+    expect(p.pinned).toEqual([]);
+    expect(p.stops[0]!.skipped).toBeUndefined();
+    expect(p.stops[0]!.share).toBeGreaterThan(0);
+    expect(p.dlmmUnreserved).toBe(1);
+  });
+
+  it("budgets Orca beside one DLMM swap without the ceiling, and two DLMM swaps the same", async () => {
+    const one = (await programStops(repeats(orcaSwap, 1) + repeats(dlmmSwap, 1)))!;
+    expect(one.fixed.units).toBe(SVM_COOK_FIXED + SVM_SWAP_FIXED);
+    expect(one.budget).toBe(SVM_COOK_UNITS - SVM_COOK_FIXED - SVM_SWAP_FIXED);
+    expect(one.pinned).toEqual([]);
+    expect(one.stops[0]!.share).toBeGreaterThan(0);
+    expect(one.dlmmUnreserved).toBe(1);
+
+    const two = (await programStops(repeats(orcaSwap, 1) + repeats(dlmmSwap, 2)))!;
+    expect(two.unbounded).toBeUndefined();
+    expect(two.pinned).toEqual([]);
+    expect(two.stops[0]!.share).toBeGreaterThan(0);
+    expect(two.dlmmUnreserved).toBe(2);
+  });
+
+  it("reserves a DLMM swap's ceiling in the reserved plan, where Orca skips", async () => {
+    // The reserved plan: every unheld DLMM swap's ceiling reserved, the fallback a cook runs out to.
+    const p = (await programStops(repeats(orcaSwap, 1) + repeats(dlmmSwap, 1), undefined, false))!;
+    expect(p.fixed.units).toBe(SVM_COOK_FIXED + SVM_SWAP_FIXED + SVM_SWAP_UNHELD_DLMM);
+    expect(p.stops[0]).toMatchObject({ skipped: true, stop: svmSkipStop(false) });
+    expect(p.dlmmUnreserved).toBe(0);
+
+    const two = (await programStops(
+      repeats(orcaSwap, 1) + repeats(dlmmSwap, 2),
+      undefined,
+      false,
+    ))!;
+    expect(two.unbounded).toBeUndefined();
+    expect(two.stops[0]).toMatchObject({ skipped: true, stop: svmSkipStop(false) });
+    expect(two.budget).toBe(0);
+  });
+
+  it("pins a two-run loop of Orca swaps in the reserved plan beside a DLMM ceiling, not unbounded", async () => {
+    // Every site beside the ceiling skips in the reserved plan: 200,000 + 1,033,000 + 2 x 15,000.
+    const reserved = (await programStops(
+      loop(orcaSwap, 2) + repeats(dlmmSwap, 1),
+      undefined,
+      false,
+    ))!;
+    expect(reserved.unbounded).toBeUndefined();
+    expect(reserved.floor).toBe(SVM_COOK_FIXED + SVM_SWAP_UNHELD_DLMM + 2 * SVM_SWAP_PINNED);
+    expect(reserved.stops).toMatchObject([{ skipped: true, stop: svmSkipStop(false) }]);
+    expect(reserved.dlmmUnreserved).toBe(0);
+  });
+
+  it("keeps a counted loop unbounded in the reserved plan when no DLMM ceiling is reserved", async () => {
+    const reserved = (await programStops(loop(cremaSwap, 4), undefined, false))!;
+    expect(reserved.unbounded).toMatchObject({ runs: 4 });
+  });
+
+  it("reserves a DLMM ceiling beside an idle Orca pool, and its floor fits the cap", async () => {
+    // The Orca pool is past its limit, so it is idle, and only the ceiling and the skip cost.
+    const idle = { cremaLimit, orcaLimit: allIn(orca, false) / 2n };
+    const reserved = (await programStops(
+      repeats(orcaSwap, 1) + repeats(dlmmSwap, 1),
+      undefined,
+      false,
+      idle,
+    ))!;
+    expect(reserved.stops).toMatchObject([{ idle: true }]);
+    expect(reserved.fixed.units).toBe(SVM_COOK_FIXED + SVM_SWAP_UNHELD_DLMM + SVM_SWAP_PINNED);
+    expect(reserved.floor).toBe(reserved.fixed.units);
+    expect(reservedFits(reserved)).toBe(true);
+  });
+
+  it("fits the reserved plan by its floor where a trading Orca swap's reservation is over the cap", async () => {
+    // The plan skips its Orca swap: 200,000 + 1,033,000 + 15,000 fits. Its reservation adds the
+    // swap's 240,000, which is over the cap, but that reservation is never spent.
+    const reserved = (await programStops(
+      repeats(orcaSwap, 1) + repeats(dlmmSwap, 1),
+      undefined,
+      false,
+    ))!;
+    expect(reserved.stops).toMatchObject([{ skipped: true, stop: svmSkipStop(false) }]);
+    expect(reserved.floor).toBe(SVM_COOK_FIXED + SVM_SWAP_UNHELD_DLMM + SVM_SWAP_PINNED);
+    expect(reserved.fixed.units).toBeGreaterThan(SVM_COOK_UNITS);
+    expect(reservedFits(reserved)).toBe(true);
+  });
+
+  it("finds the reserved floor over the cap beside eight Phoenix runs and a DLMM swap", async () => {
+    const reserved = (await programStops(
+      repeats(orcaSwap, 1) + loop(phoenixSwap, 8) + repeats(dlmmSwap, 1),
+      undefined,
+      false,
+    ))!;
+    expect(reserved.floor).toBe(
+      SVM_COOK_FIXED + SVM_SWAP_UNHELD_DLMM + 8 * SVM_SWAP_UNHELD + SVM_SWAP_PINNED,
+    );
+    expect(reservedFits(reserved)).toBe(false);
+  });
+
+  it("keeps Phoenix's units reserved in every plan, where a DLMM swap's are not", async () => {
+    const p = (await programStops(
+      repeats(orcaSwap, 1) + repeats(phoenixSwap, 1) + repeats(dlmmSwap, 1),
+    ))!;
+    expect(p.fixed.units).toBe(SVM_COOK_FIXED + SVM_SWAP_FIXED + SVM_SWAP_UNHELD);
+    expect(p.dlmmUnreserved).toBe(1);
+    const reserved = (await programStops(
+      repeats(orcaSwap, 1) + repeats(phoenixSwap, 1),
+      undefined,
+      false,
+    ))!;
+    expect(reserved.fixed.units).toBe(SVM_COOK_FIXED + SVM_SWAP_FIXED + SVM_SWAP_UNHELD);
+    expect(reserved.dlmmUnreserved).toBe(0);
+  });
+
+  it("holds a CL swap whose full walk does not fit beside a DLMM swap to a stop", async () => {
+    const walk = svmPoolWalk(orcaPool);
+    expect(walk.crossed.length).toBeGreaterThan(0);
+    const cost = svmSwapCost(orcaPool.program);
+    const whole = cost.base + cost.tick * (walk.crossed.length + SVM_HEADROOM_TICKS);
+    const budget = SVM_COOK_UNITS - SVM_COOK_FIXED - SVM_SWAP_FIXED;
+    const minimum = cost.base + cost.tick * SVM_HEADROOM_TICKS;
+    // Scaled to a budget that pays the walk's first crossing but not all of it.
+    const scale = (minimum + (whole - minimum) / 2) / budget;
+    const p = (await programStops(repeats(orcaSwap, 1) + repeats(dlmmSwap, 1), scale))!;
+    expect(p.stops[0]!.skipped).toBeUndefined();
+    expect(p.stops[0]!.stopTick).toBeDefined();
+    expect(p.binding).toEqual([p.stops[0]!.name]);
+    expect(p.stops[0]!.share).toBeLessThan(whole);
+  });
+
+  it("keeps a DLMM swap's first plan unreserved when the cook tightens", async () => {
+    const p = (await programStops(repeats(orcaSwap, 1) + repeats(dlmmSwap, 1), 0.6))!;
+    expect(p.stops[0]!.skipped).toBeUndefined();
+    expect(p.dlmmUnreserved).toBe(1);
   });
 
   it("keeps unbounded loop names and no plan at all when there is no stoppable site", async () => {
@@ -646,10 +799,7 @@ describe("compute allocation", () => {
     const spare = SVM_COOK_UNITS - SVM_COOK_FIXED - SVM_SWAP_PINNED;
     const n = Math.floor(spare / SVM_SWAP_UNHELD_DLMM) + 1;
     const m = Math.floor(spare / SVM_SWAP_UNHELD) + 1;
-    for (const [body, runs] of [
-      [loop(dlmmSwap, n), n],
-      [repeats(phoenixSwap, m), 1],
-    ] as const) {
+    for (const [body, runs] of [[repeats(phoenixSwap, m), 1]] as const) {
       const p = (await programStops(repeats(cremaSwap, 1) + body))!;
       expect(p).toMatchObject({
         unbounded: { least: true, runs },
@@ -661,6 +811,10 @@ describe("compute allocation", () => {
         "the least each other swap costs need more compute units",
       );
     }
+    // A DLMM loop over the cap is no unbounded plan: the first plan leaves the ceiling unreserved.
+    const looped = (await programStops(repeats(cremaSwap, 1) + loop(dlmmSwap, n)))!;
+    expect(looped.unbounded).toBeUndefined();
+    expect(looped.dlmmUnreserved).toBe(n);
     const control = (await programStops(repeats(cremaSwap, 1) + loop(dlmmSwap, n - 1)))!;
     expect(control.unbounded).toBeUndefined();
     expect(control.fixed.units).toBeLessThanOrEqual(SVM_COOK_UNITS);

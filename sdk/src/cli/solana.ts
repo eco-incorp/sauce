@@ -174,6 +174,7 @@ import { secret } from "./signer.js";
 import { previewRefusal, requireSupported } from "./support.js";
 import {
   allocationLine,
+  reservedFits,
   svmCookFixedUnits,
   svmRanOutOfUnits,
   svmStopLines,
@@ -2564,11 +2565,58 @@ const BOTH_REVERTED =
   "compute stops: the per-swap reservation failed the program's own check in simulation too";
 const EITHER_PLAN =
   "the cook reverts in simulation with either plan, for example a Pot not funded yet";
+const EVERY_PLAN_OUT =
+  "the cook runs out of compute units in simulation with every plan, so it would fail if sent: offer fewer pools or a tighter priceLimit";
+
+/** The unchecked allocation of a cook that a simulation settled: no plan passed in one. */
+const noPlanPassed = (reason: string): ComputeAllocation => ({
+  kind: "unchecked",
+  reason,
+  settled: true,
+});
+
+/**
+ * What a settled tightened plan says: the cook ran out of compute units with its stops as worked
+ * out, and the plan at `scale` of the venues' budget reverted in simulation for another reason.
+ */
+const tightenedReverted = (scale: number): string =>
+  "the cook runs out of compute units with its stops as worked out, and reverts in simulation " +
+  `for another reason with the venues given ${Math.round(scale * 100)}% of their budget`;
 
 const logsOf = (out: CommandOutput): string[] =>
   Array.isArray(out.json.logs) ? (out.json.logs as string[]) : [];
 const ranOut = (out: CommandOutput): boolean =>
   out.json.ok === false && svmRanOutOfUnits(logsOf(out));
+/**
+ * Whether a failed simulation settles the cook as reverted for another reason: in the tightened
+ * loop, and as the last plan of a DLMM repair. Not while the cook still needs an account
+ * `sauce run` creates before it sends: a cluster simulation reports such an account missing and
+ * reverts on it, but the cook sent after its creation works.
+ */
+export function settlesRevert(out: CommandOutput): boolean {
+  const missing = out.json.missingAccounts;
+  const none = !Array.isArray(missing) || missing.length === 0;
+  return out.json.ok === false && !ranOut(out) && none;
+}
+
+/**
+ * The allocation a DLMM repair settles on (`repairOutOfUnits`, read as its result). A plan that
+ * passed keeps its own allocation. Otherwise the last plan, the reserved one, settles the cook: as
+ * out of compute units, when it ran out (with every plan out or not), or as reverted for another
+ * reason, when it did not run out and settles as a revert. A revert that names an account
+ * `sauce run` still creates is not settled: the reserved plan is the one `run` sends, after that
+ * account exists.
+ */
+export function repairAllocation(repair: {
+  readonly passed?: { readonly allocation: ComputeAllocation };
+  readonly last: { readonly output: CommandOutput };
+  readonly exhausted: boolean;
+}): ComputeAllocation {
+  if (repair.passed !== undefined) return repair.passed.allocation;
+  const { output } = repair.last;
+  if (ranOut(output)) return noPlanPassed(repair.exhausted ? EVERY_PLAN_OUT : EITHER_PLAN);
+  return settlesRevert(output) ? noPlanPassed(EITHER_PLAN) : RESERVED;
+}
 
 function sameStops(a: SvmProgramStops | undefined, b: SvmProgramStops | undefined): boolean {
   return (
@@ -2652,7 +2700,8 @@ async function compareAllocations(
 
 /**
  * Simulates the cook with its swaps' stops (`prepared.stops`), and, where it runs out of compute
- * units anyway, works them out again with the venues given less and simulates again, at most twice:
+ * units anyway, works them out again with the venues given less and simulates again, at most twice
+ * (beside a Meteora DLMM swap, the reserved plan too: `repairOutOfUnits`):
  * then it is refused with the numbers. Where it succeeds with a pool held, the venues are given the
  * rest of the cook's own units as the simulation measured them, kept where the cook succeeds again.
  * What the stops held is added to the result.
@@ -2663,6 +2712,7 @@ async function withStops(first: Prepared, input: SvmCookInput): Promise<CheckedA
   let output = await simulate(prepared);
   let allocation: ComputeAllocation = RANKED;
   let bothReverted: true | undefined;
+  let repaired: OutOfUnitsRepair | undefined;
   if (
     prepared.ranked &&
     prepared.stops !== undefined &&
@@ -2708,12 +2758,33 @@ async function withStops(first: Prepared, input: SvmCookInput): Promise<CheckedA
       }
     }
   }
-  for (const scale of TIGHTENED) {
-    if (prepared.stops === undefined || prepared.stops.unbounded !== undefined || !ranOut(output)) {
-      break;
+  const dlmm =
+    prepared.stops !== undefined &&
+    prepared.stops.unbounded === undefined &&
+    prepared.stops.dlmmUnreserved > 0;
+  if (dlmm && ranOut(output)) {
+    repaired = await repairSimulated(simulate, input.snapshot, (run) =>
+      repairOutOfUnits(prepared, run),
+    );
+    prepared = repaired.passed?.prepared ?? repaired.last.prepared;
+    output = repaired.passed?.output ?? repaired.last.output;
+    allocation = repairAllocation(repaired);
+  } else {
+    for (const scale of TIGHTENED) {
+      if (
+        prepared.stops === undefined ||
+        prepared.stops.unbounded !== undefined ||
+        !ranOut(output)
+      ) {
+        break;
+      }
+      prepared = await prepared.restop(undefined, scale);
+      output = await simulate(prepared);
+      if (settlesRevert(output)) {
+        allocation = noPlanPassed(tightenedReverted(scale));
+        break;
+      }
     }
-    prepared = await prepared.restop(undefined, scale);
-    output = await simulate(prepared);
   }
   const stops = prepared.stops;
   if (stops === undefined) return { output, prepared, allocation };
@@ -2721,9 +2792,11 @@ async function withStops(first: Prepared, input: SvmCookInput): Promise<CheckedA
   const refused = stops.unbounded === undefined && ranOut(output);
   const refusal = refused
     ? [
-        "The cook runs out of compute units with every pool's stop worked out three times, the " +
-          `venues given ${stops.budget.toLocaleString("en-US")} units at the last: offer fewer ` +
-          "pools, or a tighter priceLimit, and simulate again",
+        repaired === undefined
+          ? "The cook runs out of compute units with every pool's stop worked out three times, the " +
+            `venues given ${stops.budget.toLocaleString("en-US")} units at the last: offer fewer ` +
+            "pools, or a tighter priceLimit, and simulate again"
+          : repairRefusal(repaired),
       ]
     : [];
   const check = bothReverted ? BOTH_REVERTED : allocationLine(allocation);
@@ -3331,12 +3404,146 @@ async function planOf(prepared: Prepared, input: SvmCookInput): Promise<SvmPlan>
   });
 }
 
-/** Test differing estimates only where the planned cook can already be simulated as it will run. */
+/** A plan the repair simulated and the plan it settled on. */
+interface OutOfUnitsRepair {
+  /** The first plan that passed, a tightened one or the reserved plan, with its output and allocation. */
+  readonly passed?: {
+    readonly prepared: Prepared;
+    readonly output: CommandOutput;
+    readonly allocation: ComputeAllocation;
+  };
+  /** The last plan simulated and its output: what a cook that passes none is shown as. */
+  readonly last: { readonly prepared: Prepared; readonly output: CommandOutput };
+  /** Every plan simulated ran out of compute units. */
+  readonly exhausted: boolean;
+  /** The budget of the last tightened plan, in units: what a refusal quotes. */
+  readonly budget: number;
+}
+
+/**
+ * The repair of a cook whose first plan runs out of compute units while a Meteora DLMM swap's units
+ * are unreserved in it (`dlmmUnreserved`): the first plan tightened to each share of the venues'
+ * budget while it runs out, then the reserved plan, which a tightened plan that fails for any other
+ * reason goes to as well. `sauce run`, `sauce simulate` and `sauce tx` all make this repair, through
+ * `repairSimulated`, which binds the simulations to the one account snapshot every plan reads.
+ */
+async function repairOutOfUnits(
+  first: Prepared,
+  simulate: (plan: Prepared) => Promise<CommandOutput>,
+): Promise<OutOfUnitsRepair> {
+  let tightened = first;
+  let exhausted = true;
+  for (const scale of TIGHTENED) {
+    tightened = await tightened.restop(undefined, scale);
+    const output = await simulate(tightened);
+    if (output.json.ok !== false) {
+      return {
+        passed: { prepared: tightened, output, allocation: RANKED },
+        last: { prepared: tightened, output },
+        exhausted: false,
+        budget: tightened.stops?.budget ?? 0,
+      };
+    }
+    if (!ranOut(output)) {
+      exhausted = false;
+      break;
+    }
+  }
+  const budget = tightened.stops?.budget ?? 0;
+  const reserved = await first.reserved();
+  const output = await simulate(reserved);
+  if (output.json.ok !== false) {
+    return {
+      passed: { prepared: reserved, output, allocation: RESERVED },
+      last: { prepared: reserved, output },
+      exhausted: false,
+      budget,
+    };
+  }
+  return { last: { prepared: reserved, output }, exhausted: exhausted && ranOut(output), budget };
+}
+
+/**
+ * Runs a repair (`repairOutOfUnits`) with its simulations on one account snapshot, in a local copy
+ * that nothing installs. Where the simulator is not available, the repair runs again with the
+ * cluster's simulations, without a snapshot, as the first plan was simulated: a cook that fits one
+ * transaction is simulated by the cluster (`simulatePrepared`). A cook too large for one transaction
+ * already had its first plan in a local copy, so only a cook that fits reaches this retry. Any other
+ * error is the caller's.
+ */
+export async function repairSimulated<P, R>(
+  simulate: (
+    plan: P,
+    options: Pick<SvmCookInput, "snapshot" | "simulatorInstall">,
+  ) => Promise<CommandOutput>,
+  snapshot: ForkSnapshot | undefined,
+  repair: (run: (plan: P) => Promise<CommandOutput>) => Promise<R>,
+): Promise<R> {
+  const shared = snapshot ?? forkSnapshot();
+  try {
+    return await repair((plan) => simulate(plan, { snapshot: shared, simulatorInstall: false }));
+  } catch (error) {
+    if (!(error instanceof SimulatorUnavailableError)) throw error;
+    return repair((plan) => simulate(plan, { snapshot: undefined, simulatorInstall: false }));
+  }
+}
+
+/** What a cook that passes no repaired plan is refused with: every plan ran out, or the reserved plan did. */
+function repairRefusal(repaired: OutOfUnitsRepair): string {
+  const [sixty, thirty] = TIGHTENED.map((scale) => `${Math.round(scale * 100)}%`);
+  return repaired.exhausted
+    ? `The cook runs out of compute units with every plan: the stops worked out at ${sixty} and then ` +
+        `${thirty} of the venues' budget (the last, ${repaired.budget.toLocaleString("en-US")} units), ` +
+        "and the reserved plan. Offer fewer pools, or a tighter priceLimit, and simulate again"
+    : "The cook runs out of compute units with the reserved plan, and another plan reverted in " +
+        "simulation: offer fewer pools, or a tighter priceLimit, and simulate again";
+}
+
+/** A plan with the allocation its check settled on. */
+interface Settled {
+  readonly prepared: Prepared;
+  readonly allocation: ComputeAllocation;
+}
+
+/**
+ * What an unchecked plan says when its first plan leaves a Meteora DLMM swap's units unreserved: a
+ * cook that is not simulated can run out of compute units, so it is simulated before it is sent.
+ */
+const UNRESERVED_DLMM_NOTE =
+  "A Meteora DLMM swap's units are not reserved in this plan, so the cook can run out of compute " +
+  "units if that swap costs more than usual: simulate the cook before sending it";
+
+/**
+ * Test differing estimates only where the planned cook can already be simulated as it will run. An
+ * unchecked result that no simulation settled says so where the plan leaves a DLMM swap's units
+ * unreserved: one place, so no return path can leave the note out. A cook a simulation did settle
+ * is not asked to be simulated again.
+ */
 async function checkTxAllocation(
   prepared: Prepared,
   input: SvmCookInput,
   signer: TransactionSigner,
-): Promise<{ prepared: Prepared; allocation: ComputeAllocation }> {
+): Promise<Settled> {
+  const checked = await checkedAllocation(prepared, input, signer);
+  const { allocation } = checked;
+  if (
+    allocation.kind !== "unchecked" ||
+    allocation.settled === true ||
+    (checked.prepared.stops?.dlmmUnreserved ?? 0) === 0
+  ) {
+    return checked;
+  }
+  return {
+    ...checked,
+    allocation: { kind: "unchecked", reason: `${allocation.reason}. ${UNRESERVED_DLMM_NOTE}` },
+  };
+}
+
+async function checkedAllocation(
+  prepared: Prepared,
+  input: SvmCookInput,
+  signer: TransactionSigner,
+): Promise<Settled> {
   const unchecked = (reason: string) => ({
     prepared,
     allocation: { kind: "unchecked", reason } as const,
@@ -3344,7 +3551,16 @@ async function checkTxAllocation(
   if (prepared.stops === undefined || prepared.stops.unbounded !== undefined)
     return { prepared, allocation: RANKED };
   const reserved = await prepared.reserved();
-  if (sameStops(prepared.stops, reserved.stops)) return { prepared, allocation: RANKED };
+  if (sameStops(prepared.stops, reserved.stops)) {
+    // The same stops leave no second plan to check this one against, so nothing simulates it. Where
+    // a DLMM swap's units are unreserved, it is ranked only where the reserved plan's estimate fits
+    // the cap, as with no DLMM swap, and is unchecked where not.
+    return (prepared.stops?.dlmmUnreserved ?? 0) === 0 || reservedFits(reserved.stops!)
+      ? { prepared, allocation: RANKED }
+      : unchecked(
+          "the reserved plan has the same stops and its estimate is over the cap, so the cook was not simulated",
+        );
+  }
   const { hasPot, simulate } = cookSimulator(input);
   if (!(await hasPot(prepared))) {
     return unchecked("the Pot is not created yet, so the cook cannot be simulated as it will run");
@@ -3363,9 +3579,29 @@ async function checkTxAllocation(
   } catch (error) {
     return { prepared, allocation: simulatorUnavailable(error) };
   }
-  if (output.json.ok !== false || ranOut(output)) return { prepared, allocation: RANKED };
+  if (output.json.ok !== false) return { prepared, allocation: RANKED };
+  if (ranOut(output)) {
+    // A first plan that runs out with a DLMM swap's units left unreserved is repaired as `sauce run`
+    // repairs it. Any other out-of-units plan is emitted as it was built, as before.
+    if (prepared.stops.dlmmUnreserved === 0) return { prepared, allocation: RANKED };
+    try {
+      const repair = await repairSimulated(simulate, input.snapshot, (run) =>
+        repairOutOfUnits(prepared, run),
+      );
+      if (repair.passed !== undefined) {
+        return { prepared: repair.passed.prepared, allocation: repair.passed.allocation };
+      }
+      // Simulated, and no plan passed: the cook is emitted as it was built, with the reason.
+      return {
+        prepared,
+        allocation: noPlanPassed(repair.exhausted ? EVERY_PLAN_OUT : EITHER_PLAN),
+      };
+    } catch (error) {
+      return { prepared, allocation: simulatorUnavailable(error) };
+    }
+  }
   const checked = await compareAllocations(prepared, reserved, output, simulate, input.snapshot);
-  return checked.bothReverted ? unchecked(EITHER_PLAN) : checked;
+  return checked.bothReverted ? { prepared, allocation: noPlanPassed(EITHER_PLAN) } : checked;
 }
 
 /**
@@ -3726,9 +3962,16 @@ export async function svmRunCommand(input: SvmRunInput, files: CliFiles): Promis
         prepared = checked.prepared;
       } catch (error) {
         if (!(error instanceof SimulatorUnavailableError)) throw error;
+        // The plan sent is the first plan, with any DLMM swap's units unreserved: the cluster's
+        // simulation below refuses a cook that would run out before anything is sent.
+        const dlmm = (prepared.stops?.dlmmUnreserved ?? 0) > 0;
         stopNotes.push(
           `the stops could not be checked in a simulation first (${(error as Error).message.split("\n")[0]}): ` +
-            "they are the cost table's, and the cook is simulated on the cluster before it is sent",
+            "they are the cost table's, and the cook is simulated on the cluster before it is sent" +
+            (dlmm
+              ? ". A Meteora DLMM swap's units are not reserved in this plan, so the cook can run out of " +
+                "compute units if that swap costs more than usual; the cluster's simulation refuses such a cook"
+              : ""),
         );
       }
     }

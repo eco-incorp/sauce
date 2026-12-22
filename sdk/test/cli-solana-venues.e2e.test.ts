@@ -107,6 +107,14 @@ let copyReads:
       readonly balance: bigint | null;
     }>
   | undefined;
+// Runs once after a fork opens: a test makes the simulator unavailable from its first simulation on.
+let afterFork: (() => void) | undefined;
+// The next simulations, in order: "units" reports a cook that ran out of compute units, "failed" one
+// that reverted for another reason. A cook here uses about 300,000 of the 1,400,000 its transaction
+// asks for, so none runs out on its own: each is injected as the program's own log, and every
+// simulation after the injected ones runs in LiteSVM for real, the reserved plan and the send
+// included.
+let injected: Array<"units" | "failed"> = [];
 jest.unstable_mockModule("../src/cli/svm-fork.js", () => ({
   ...realFork,
   openFork: async (...args: Parameters<typeof realFork.openFork>) => {
@@ -116,7 +124,42 @@ jest.unstable_mockModule("../src/cli/svm-fork.js", () => ({
       snapshot: args[4],
       balance: fork.account(args[2][1]!)?.lamports ?? null,
     });
-    return fork;
+    const hook = afterFork;
+    afterFork = undefined;
+    hook?.();
+    const wrapped: typeof fork = {
+      ...fork,
+      simulate: (transaction, watched) => {
+        const next = injected.shift();
+        if (next === undefined) return fork.simulate(transaction, watched);
+        if (next === "failed") {
+          return {
+            ok: false,
+            err: { InstructionError: [0, { Custom: 1 }] },
+            logs: [
+              `Program ${ENGINE} invoke [1]`,
+              `Program ${ENGINE} failed: custom program error: 0x1`,
+            ],
+            units: 300_000n,
+            returnData: new Uint8Array(),
+            after: watched.map((key) => fork.account(key)),
+          };
+        }
+        return {
+          ok: false,
+          err: { InstructionError: [0, "ProgramFailedToComplete"] },
+          logs: [
+            `Program ${ENGINE} invoke [1]`,
+            `Program ${ENGINE} consumed 1400000 of 1400000 compute units`,
+            `Program ${ENGINE} failed: exceeded CUs meter at BPF instruction`,
+          ],
+          units: 1_400_000n,
+          returnData: new Uint8Array(),
+          after: watched.map((key) => fork.account(key)),
+        };
+      },
+    };
+    return wrapped;
   },
 }));
 const { nodeIo, runCli } = await import("../src/cli/run.js");
@@ -274,6 +317,7 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
 
   // A test may move the bank's clock past a pool's dump: each one starts from the suite's own.
   afterEach(() => {
+    injected = [];
     const clock = harness.svm.getClock();
     clock.unixTimestamp = BigInt(manifest.unixTimestamp) + 60n;
     harness.svm.setClock(clock);
@@ -669,6 +713,402 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
     const refused = await sauce("compile", priced, "--chain", "solana", "--json");
     expect(refused.code).not.toBe(0);
     expect(refused.stderr).toContain("(pool, tokenIn, tokenOut, amountIn, minOut)");
+  }, 300_000);
+
+  it("trades an Orca swap beside a Meteora DLMM swap in one cook, when the compute units fit", async () => {
+    restoreVenues(harness.svm);
+    const file = program(
+      "dlmm-orca",
+      "function main(dlmm: Address, orca: Address, amountIn: Uint256, priceLimit: Uint256): Uint256 {\n" +
+        "  const fromDlmm = Meteora.DLMM.swap(dlmm, USDC, WSOL, amountIn, 1);\n" +
+        "  const fromOrca = Orca.Whirlpool.swap(orca, USDC, WSOL, amountIn, priceLimit, 1);\n" +
+        "  return fromDlmm + fromOrca;\n}\n",
+    );
+    const orca = pool("orca-whirlpool-sol-usdc");
+    const amount = 50n * 10n ** 6n;
+    const args = ["--args", DLMM_POOL, orca.pool, String(amount), String(priceAbove(orca.name))];
+    const tx = json(
+      await sauce(
+        "tx",
+        file,
+        "--chain",
+        "solana",
+        "--rpc-url",
+        SOLANA_URL,
+        "--owner",
+        owner.signer.address,
+        ...args,
+      ),
+    );
+    // The Orca leg is not skipped by the DLMM swap's ceiling: the first plan budgets without it.
+    expect(tx.computeStops).toEqual([expect.objectContaining({ skipped: false })]);
+
+    const simulated = json(await simulate(file, ...args));
+    expect(simulated).toMatchObject({ ok: true });
+    expect(simulated.computeStops).toEqual([expect.objectContaining({ skipped: false })]);
+    const held = harness.svm.getAccount(potWsol).exists ? tokenAmount(harness, potWsol) : 0n;
+    const before = tokenAmount(harness, potUsdc);
+    expect(json(await run(file, ...args))).toMatchObject({ cook: { status: "success" } });
+    // Both legs paid their input from the Pot: a skipped Orca leg would leave `amount` unspent.
+    expect(tokenAmount(harness, potUsdc)).toBe(before - amount - amount);
+    expect(tokenAmount(harness, potWsol) - held).toBeGreaterThan(0n);
+    expect(BigInt(simulated.returned as string)).toBe(tokenAmount(harness, potWsol) - held);
+  }, 300_000);
+
+  it("says a DLMM swap's units are unreserved in a tx plan the simulator could not check", async () => {
+    if (!harness.svm.getAccount(pot).exists) {
+      const init = program("dlmm-orca-init", "function main(): Uint256 { return 0; }");
+      expect(json(await run(init))).toMatchObject({ cook: { status: "success" } });
+    }
+    restoreVenues(harness.svm);
+    setTokenAccount(harness, potWsol, WSOL, pot, 0n);
+    setTokenAccount(harness, potUsdc, USDC, pot, 1_000n * 10n ** 6n);
+    const file = program(
+      "dlmm-orca-unchecked",
+      "function main(dlmm: Address, orca: Address, amountIn: Uint256, priceLimit: Uint256): Uint256 {\n" +
+        "  const fromDlmm = Meteora.DLMM.swap(dlmm, USDC, WSOL, amountIn, 1);\n" +
+        "  const fromOrca = Orca.Whirlpool.swap(orca, USDC, WSOL, amountIn, priceLimit, 1);\n" +
+        "  return fromDlmm + fromOrca;\n}\n",
+    );
+    const orca = pool("orca-whirlpool-sol-usdc");
+    const args = [
+      "--args",
+      DLMM_POOL,
+      orca.pool,
+      String(50n * 10n ** 6n),
+      String(priceAbove(orca.name)),
+    ];
+    simulatorMissing = true;
+    let installed = 0;
+    realOptional.useRuntime({
+      installer: {
+        install: async () => {
+          installed++;
+          throw new Error("unexpected npm install");
+        },
+      },
+    });
+    try {
+      const out = json(
+        await sauce(
+          "tx",
+          file,
+          "--chain",
+          "solana",
+          "--rpc-url",
+          SOLANA_URL,
+          "--owner",
+          owner.signer.address,
+          ...args,
+        ),
+      );
+      expect(out).toMatchObject({ computeAllocation: "unchecked" });
+      expect(out.computeAllocationReason).toContain(
+        "the local simulator is not available: LiteSVM is not installed for this sauce (sauce runtime install)",
+      );
+      expect(out.computeAllocationReason).toContain(
+        "A Meteora DLMM swap's units are not reserved in this plan",
+      );
+      expect(out.computeAllocationReason).toContain("simulate the cook before sending it");
+      expect(installed).toBe(0);
+    } finally {
+      simulatorMissing = false;
+      realOptional.useRuntime({ installer: undefined });
+    }
+  }, 300_000);
+
+  it("keeps the DLMM warning when the simulator fails inside the plan comparison", async () => {
+    if (!harness.svm.getAccount(pot).exists) {
+      const init = program("dlmm-orca-init", "function main(): Uint256 { return 0; }");
+      expect(json(await run(init))).toMatchObject({ cook: { status: "success" } });
+    }
+    restoreVenues(harness.svm);
+    setTokenAccount(harness, potWsol, WSOL, pot, 0n);
+    setTokenAccount(harness, potUsdc, USDC, pot, 1_000n * 10n ** 6n);
+    // The DLMM swap's own floor is out of reach, so the first plan's simulation reverts (not out of
+    // compute units), and the comparison with the reserved plan is the next simulation.
+    const file = program(
+      "dlmm-orca-floor",
+      "function main(dlmm: Address, orca: Address, amountIn: Uint256, priceLimit: Uint256, floor: Uint256): Uint256 {\n" +
+        "  const fromDlmm = Meteora.DLMM.swap(dlmm, USDC, WSOL, amountIn, floor);\n" +
+        "  const fromOrca = Orca.Whirlpool.swap(orca, USDC, WSOL, amountIn, priceLimit, 1);\n" +
+        "  return fromDlmm + fromOrca;\n}\n",
+    );
+    const orca = pool("orca-whirlpool-sol-usdc");
+    const args = [
+      "--args",
+      DLMM_POOL,
+      orca.pool,
+      String(50n * 10n ** 6n),
+      String(priceAbove(orca.name)),
+      String(10n ** 30n),
+    ];
+    afterFork = () => {
+      simulatorMissing = true;
+    };
+    try {
+      const out = json(
+        await sauce(
+          "tx",
+          file,
+          "--chain",
+          "solana",
+          "--rpc-url",
+          SOLANA_URL,
+          "--owner",
+          owner.signer.address,
+          ...args,
+        ),
+      );
+      expect(out).toMatchObject({ computeAllocation: "unchecked" });
+      expect(out.computeAllocationReason).toContain(
+        "the local simulator is not available: LiteSVM is not installed for this sauce (sauce runtime install)",
+      );
+      expect(out.computeAllocationReason).toContain(
+        "A Meteora DLMM swap's units are not reserved in this plan",
+      );
+    } finally {
+      afterFork = undefined;
+      simulatorMissing = false;
+    }
+  }, 300_000);
+
+  // The Pot exists, holds USDC for the swaps and an empty WSOL account, with the bank restored.
+  const fundPot = async () => {
+    if (!harness.svm.getAccount(pot).exists) {
+      const init = program("dlmm-orca-init", "function main(): Uint256 { return 0; }");
+      expect(json(await run(init))).toMatchObject({ cook: { status: "success" } });
+    }
+    restoreVenues(harness.svm);
+    setTokenAccount(harness, potWsol, WSOL, pot, 0n);
+    setTokenAccount(harness, potUsdc, USDC, pot, 1_000n * 10n ** 6n);
+  };
+  // The cook of the run-out tests: a DLMM swap and an Orca swap, with the Pot funded for both.
+  const runOutCook = async () => {
+    await fundPot();
+    const file = program(
+      "dlmm-orca-runout",
+      "function main(dlmm: Address, orca: Address, amountIn: Uint256, priceLimit: Uint256): Uint256 {\n" +
+        "  const fromDlmm = Meteora.DLMM.swap(dlmm, USDC, WSOL, amountIn, 1);\n" +
+        "  const fromOrca = Orca.Whirlpool.swap(orca, USDC, WSOL, amountIn, priceLimit, 1);\n" +
+        "  return fromDlmm + fromOrca;\n}\n",
+    );
+    const orca = pool("orca-whirlpool-sol-usdc");
+    const amount = 50n * 10n ** 6n;
+    const args = ["--args", DLMM_POOL, orca.pool, String(amount), String(priceAbove(orca.name))];
+    return { file, amount, args };
+  };
+  const txOf = (file: string, args: readonly string[]) =>
+    sauce(
+      "tx",
+      file,
+      "--chain",
+      "solana",
+      "--rpc-url",
+      SOLANA_URL,
+      "--owner",
+      owner.signer.address,
+      ...args,
+    );
+
+  it("simulate's reserved plan trades the DLMM swap and skips Orca once the first plans run out", async () => {
+    const { file, args } = await runOutCook();
+    // The first plan and both tightened plans run out; the reserved plan runs for real.
+    injected = ["units", "units", "units"];
+    const simulated = json(await simulate(file, ...args));
+    expect(injected).toEqual([]);
+    expect(simulated).toMatchObject({ ok: true, computeAllocation: "reserved" });
+    expect(simulated.computeStops).toEqual([expect.objectContaining({ skipped: true })]);
+  }, 300_000);
+
+  it("run sends the reserved plan once the first plans run out: only the DLMM leg pays", async () => {
+    const { file, amount, args } = await runOutCook();
+    const before = tokenAmount(harness, potUsdc);
+    injected = ["units", "units", "units"];
+    const sent = json(await run(file, ...args));
+    expect(injected).toEqual([]);
+    expect(sent).toMatchObject({ cook: { status: "success" }, computeAllocation: "reserved" });
+    expect(sent.computeStops).toEqual([expect.objectContaining({ skipped: true })]);
+    // A trading Orca leg would have taken its `amount` from the Pot too.
+    expect(tokenAmount(harness, potUsdc)).toBe(before - amount);
+  }, 300_000);
+
+  it("tx plans the same reserved plan as run once the first plans run out", async () => {
+    const { file, args } = await runOutCook();
+    injected = ["units", "units", "units"];
+    const tx = json(await txOf(file, args));
+    expect(injected).toEqual([]);
+    expect(tx).toMatchObject({ computeAllocation: "reserved" });
+    expect(tx.computeStops).toEqual([expect.objectContaining({ skipped: true })]);
+  }, 300_000);
+
+  it("tx says unchecked, with a reason of its own, when every plan runs out of compute units", async () => {
+    const { file, args } = await runOutCook();
+    injected = ["units", "units", "units", "units"];
+    const sent = await txOf(file, args);
+    const tx = json(sent);
+    expect(injected).toEqual([]);
+    expect(tx).toMatchObject({ computeAllocation: "unchecked" });
+    // Simulated, so no note asks for a simulation: the cook was simulated with every plan.
+    expect(tx.computeAllocationReason).toBe(
+      "the cook runs out of compute units in simulation with every plan, so it would fail if sent: " +
+        "offer fewer pools or a tighter priceLimit",
+    );
+    expect(sent.stderr).toContain(
+      "compute stops: no plan passed in simulation: the cook runs out of compute units in " +
+        "simulation with every plan",
+    );
+    expect(sent.stderr).not.toContain("simulate the cook before sending it");
+  }, 300_000);
+
+  it("simulate's reserved plan runs when a tightened plan fails for another reason too", async () => {
+    const { file, args } = await runOutCook();
+    // The first plan runs out and the 60% plan reverts for another reason: the reserved plan is next.
+    injected = ["units", "failed"];
+    const simulated = json(await simulate(file, ...args));
+    expect(injected).toEqual([]);
+    expect(simulated).toMatchObject({ ok: true, computeAllocation: "reserved" });
+    expect(simulated.computeStops).toEqual([expect.objectContaining({ skipped: true })]);
+  }, 300_000);
+
+  it("run sends the reserved plan when a tightened plan fails for another reason too", async () => {
+    const { file, amount, args } = await runOutCook();
+    const before = tokenAmount(harness, potUsdc);
+    injected = ["units", "failed"];
+    const sent = json(await run(file, ...args));
+    expect(injected).toEqual([]);
+    expect(sent).toMatchObject({ cook: { status: "success" }, computeAllocation: "reserved" });
+    expect(tokenAmount(harness, potUsdc)).toBe(before - amount);
+  }, 300_000);
+
+  it("tx plans the reserved plan when a tightened plan fails for another reason too", async () => {
+    const { file, args } = await runOutCook();
+    injected = ["units", "failed"];
+    const tx = json(await txOf(file, args));
+    expect(injected).toEqual([]);
+    expect(tx).toMatchObject({ computeAllocation: "reserved" });
+    expect(tx.computeStops).toEqual([expect.objectContaining({ skipped: true })]);
+  }, 300_000);
+
+  it("simulate says no plan passed when the reserved plan reverts too, after the first plans run out", async () => {
+    const { file, args } = await runOutCook();
+    // The first plan and both tightened plans run out; the reserved plan reverts for another reason.
+    injected = ["units", "units", "units", "failed"];
+    const simulated = await simulate(file, ...args);
+    expect(injected).toEqual([]);
+    expect(simulated.code).toBe(1);
+    expect(JSON.parse(simulated.stdout)).toMatchObject({
+      reverted: true,
+      computeAllocation: "unchecked",
+      computeAllocationReason:
+        "the cook reverts in simulation with either plan, for example a Pot not funded yet",
+    });
+    expect(simulated.stderr).toContain(
+      "compute stops: no plan passed in simulation: the cook reverts in simulation with either plan",
+    );
+  }, 300_000);
+
+  it("run sends nothing when the reserved plan reverts too, after the first plans run out", async () => {
+    const { file, args } = await runOutCook();
+    const before = tokenAmount(harness, potUsdc);
+    injected = ["units", "units", "units", "failed"];
+    const sent = await run(file, ...args);
+    expect(injected).toEqual([]);
+    expect(sent.code).toBe(1);
+    expect(sent.stderr).toContain(
+      "compute stops: no plan passed in simulation: the cook reverts in simulation with either plan",
+    );
+    // A cook sent from the reserved plan would have paid its input from the Pot.
+    expect(tokenAmount(harness, potUsdc)).toBe(before);
+  }, 300_000);
+
+  it("holds the plans a simulate tries after the first to one account snapshot", async () => {
+    const { file, args } = await runOutCook();
+    copyReads = [];
+    try {
+      // Plan one runs out, then the 60% and 30% plans run out and the reserved plan runs for real.
+      injected = ["units", "units", "units"];
+      json(await simulate(file, ...args));
+      expect(injected).toEqual([]);
+      // Plan one simulates without a snapshot of its own; the three after it share one.
+      const shared = copyReads!.slice(1).map((copy) => copy.snapshot);
+      expect(shared).toHaveLength(3);
+      expect(shared[0]).toBeDefined();
+      expect(shared.every((snapshot) => snapshot === shared[0])).toBe(true);
+    } finally {
+      copyReads = undefined;
+    }
+  }, 300_000);
+
+  it("simulate refuses a cook that runs out with every plan, naming the shares tried and the reserved plan", async () => {
+    const { file, args } = await runOutCook();
+    injected = ["units", "units", "units", "units"];
+    const refused = await simulate(file, ...args);
+    expect(injected).toEqual([]);
+    expect(refused.code).toBe(1);
+    const out = JSON.parse(refused.stdout) as Record<string, unknown>;
+    expect(out.computeRefused).toBe(
+      "The cook runs out of compute units with every plan: the stops worked out at 60% and then 30% " +
+        "of the venues' budget (the last, 283,500 units), and the reserved plan. Offer fewer pools, " +
+        "or a tighter priceLimit, and simulate again",
+    );
+  }, 300_000);
+
+  // An Orca swap alone: no Meteora DLMM swap, so the first plan's stops are tightened, not repaired.
+  // The first plan runs out, and the cook is then simulated with the venues given 60% of their budget.
+  const orcaRunOut = async () => {
+    await fundPot();
+    const file = program(
+      "orca-runout",
+      "function main(pool: Address, amountIn: Uint256, priceLimit: Uint256): Uint256 {\n" +
+        "  return Orca.Whirlpool.swap(pool, USDC, WSOL, amountIn, priceLimit, 1);\n}\n",
+    );
+    const orca = pool("orca-whirlpool-sol-usdc");
+    const amount = 50n * 10n ** 6n;
+    const args = ["--args", orca.pool, String(amount), String(priceAbove(orca.name))];
+    return { file, amount, args };
+  };
+  const tightenedRevert =
+    "the cook runs out of compute units with its stops as worked out, and reverts in simulation " +
+    "for another reason with the venues given 60% of their budget";
+
+  it("simulate settles a cook with no DLMM swap unchecked when its tightened plan reverts for another reason", async () => {
+    const { file, args } = await orcaRunOut();
+    injected = ["units", "failed"];
+    const simulated = await simulate(file, ...args);
+    expect(injected).toEqual([]);
+    expect(simulated.code).toBe(1);
+    expect(JSON.parse(simulated.stdout)).toMatchObject({
+      reverted: true,
+      computeAllocation: "unchecked",
+      computeAllocationReason: tightenedRevert,
+    });
+    expect(simulated.stderr).toContain(
+      `compute stops: no plan passed in simulation: ${tightenedRevert}`,
+    );
+  }, 300_000);
+
+  it("run sends nothing when a cook with no DLMM swap has its tightened plan revert for another reason", async () => {
+    const { file, args } = await orcaRunOut();
+    const before = tokenAmount(harness, potUsdc);
+    injected = ["units", "failed"];
+    const sent = await run(file, ...args);
+    expect(injected).toEqual([]);
+    expect(sent.code).toBe(1);
+    expect(sent.stderr).toContain(
+      `compute stops: no plan passed in simulation: ${tightenedRevert}`,
+    );
+    expect(tokenAmount(harness, potUsdc)).toBe(before);
+  }, 300_000);
+
+  it("run still sends a cook with no DLMM swap whose tightened plan passes after the first plan runs out", async () => {
+    const { file, amount, args } = await orcaRunOut();
+    const before = tokenAmount(harness, potUsdc);
+    injected = ["units"];
+    const sent = json(await run(file, ...args));
+    expect(injected).toEqual([]);
+    expect(sent).toMatchObject({ cook: { status: "success" }, computeAllocation: "ranked" });
+    expect(tokenAmount(harness, potUsdc)).toBe(before - amount);
   }, 300_000);
 
   it("refuses a pool no price-limit venue owns before the cook, and another venue's on chain", async () => {
