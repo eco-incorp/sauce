@@ -136,10 +136,11 @@ No language change.
   plan. `sauce simulate` always simulates the plan, and `sauce run` always simulates the cook before
   it sends it.
 
-- **Fixed (Solana): a cook whose compute plan reverts in simulation for another reason is refused
-  by `sauce run` before it sets anything up, unless an account the cook needs is still to be
-  created.** Then `run` creates the account and sends the last plan it tried: the reserved plan
-  where the cook has a Meteora DLMM swap, the tightened plan otherwise.
+- **Fixed (Solana): `sauce run` stops before it sets anything up when a cook runs out of compute
+  units in simulation and then reverts for another reason with less to spend.** It went on to the
+  setup before, and the cook was refused only afterwards. If an account the cook needs is still to
+  be created, `run` goes on as before: it creates the account, simulates the cook, and sends it
+  only if that passes.
 
 ### The testing kit
 
