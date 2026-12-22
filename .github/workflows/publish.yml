@@ -21,17 +21,24 @@ name: Publish
 # no `gitHead` for this package: a fresh dispatch after a failed `release` job would otherwise
 # compute the same version from a newer commit and tag that commit, whatever its publish step did.
 #
-# After the plan: Checks and Lint gate the commit, `publish` builds and publishes to npm, and
-# `release` tags `vX.Y.Z` and creates the GitHub release, in that order.
+# After the plan: Checks and Lint gate the commit, `build` builds and packs the tarball, `publish`
+# uploads that same tarball to npm, and `release` tags `vX.Y.Z` and creates the GitHub release, in
+# that order.
 #
 # RECOVERY. If `publish` succeeded and `release` failed, use "Re-run failed jobs" on THAT run: it
 # keeps the commit, the number and the notes, so the tag lands on the commit that was published.
-# Do not dispatch again; the plan refuses. `publish` never skips a version already on npm: if it
-# failed after npm took the tarball, compare that tarball with this commit's `pnpm pack` and tag by
-# hand. If the run can no longer be re-run, an admin tags the commit it built (shown on the run) as
-# `vX.Y.Z` and creates the release by hand; the next dispatch then continues from that tag.
+# Do not dispatch again; the plan refuses. `publish` never skips a version already on npm. If it
+# failed after npm took the tarball, check that npm holds the tarball this run built: `npm view
+# @eco-incorp/sauce@X.Y.Z dist.shasum` must equal `shasum -a 1` of the `npm-tarball` artifact of that
+# run. Compare sha1 only, since the integrity hash in npm's log is truncated. Only on a match tag
+# `vX.Y.Z` on the commit the run built, by hand. If the run can no longer be re-run, an admin tags the
+# commit it built (shown on the run) as `vX.Y.Z` and creates the release by hand; the next dispatch
+# then continues from that tag.
 #
-# Publishes to PUBLIC npmjs.com ONLY (auth: NPM_TOKEN).
+# Publishes to public npmjs.com using npm Trusted Publishing. npm must trust this workflow
+# in the npm-publish environment, which allows deployments from main only. Repository admins can
+# bypass that rule (the environment has `can_admins_bypass` set); an admin can turn bypass off in
+# the environment's settings.
 #
 # GitHub Packages was dropped deliberately: it is not a distribution channel
 # anyone consumes here, and its step was the only failing part of the v0.2.0
@@ -42,11 +49,7 @@ name: Publish
 # left the run red on a release that had in fact succeeded, which is worse than
 # not publishing there at all.
 #
-# Required repo secrets:
-#   (no PAT) — v12 artifacts come from GHCR via the built-in GITHUB_TOKEN (to download its
-#                      private RELEASE assets during the sync)
-#   NPM_TOKEN          npmjs.com automation token with publish rights on
-#                      the @eco-incorp scope
+# v12 artifacts come from GitHub Packages via the built-in GITHUB_TOKEN.
 
 on:
   workflow_dispatch:
@@ -76,10 +79,8 @@ permissions:
 
 jobs:
   # No secrets and no write access: it only reads history and the public registry, and reports.
-  # A real release from any ref but `main` is refused here. That is a convenience, NOT an access
-  # control: a dispatch (or a tag push) runs the publish.yml of the ref it names, and every
-  # pre-merge commit still carries the old one, with no such check, and NPM_TOKEN is an
-  # organisation secret no environment scopes to a ref. See "Hardening" in CLAUDE.md.
+  # Reject non-main releases before building. The npm-publish environment restricts
+  # trusted publishing only, not use of the shared NPM_TOKEN by other workflows.
   plan:
     name: Plan the release
     runs-on: ubuntu-latest
@@ -151,17 +152,23 @@ jobs:
       contents: read
     uses: ./.github/workflows/lint.yml
 
-  publish:
-    name: Publish @eco-incorp/sauce
+  # Builds and packs the tarball that `publish` uploads. It is granted no OIDC token, so nothing in
+  # the build, its dependencies or its scripts can use one.
+  build:
+    name: Build and pack @eco-incorp/sauce
     needs: [plan, checks, lint]
     if: needs.plan.outputs.released == 'true' && !inputs.dry_run
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: read
-      id-token: write
+    outputs:
+      tarball_sha256: ${{ steps.pack.outputs.tarball_sha256 }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Nothing below runs git against the remote.
+          persist-credentials: false
 
       # `anvil` is what the sdk build's engine e2e path needs; nothing here compiles contracts any
       # more, since the ABIs arrive as a pinned release asset.
@@ -178,27 +185,12 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      # BEFORE the build, so a token that cannot publish fails in seconds rather than after the gate
-      # and the build. Note what it does NOT prove: the FIRST publish of a name cannot be authorised
-      # in advance, so for `@eco-incorp/sauce`'s first release this only shows the token is valid
-      # and scoped somewhere.
-      - name: Verify the npm token
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          set -euo pipefail
-          who=$(npm whoami) || { echo "::error::NPM_TOKEN is missing or invalid — refusing to build a release that cannot publish"; exit 1; }
-          echo "authenticated to npmjs.com as $who"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # GH_TOKEN: the sdk build's sync step downloads V12RuntimeBytecode from the eco-incorp/v12
-      # v12-evm release, and that repo is private. Without it the artifact is skipped with a warning
-      # and the verify step below refuses to publish.
+      # The SDK build uses GITHUB_TOKEN to read V12RuntimeBytecode from the private v12
+      # packages on GitHub Packages. The verify step below refuses to publish without it.
       - name: Build all areas (sdk + actions + mcp)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -206,9 +198,8 @@ jobs:
         run: pnpm build
 
       # `pnpm build`'s sync writes only the JSON artifacts; the SVM engine binaries land in
-      # `sdk/dist/artifacts/svm` only under `--fetch-v12-engines`. Run it explicitly (with the
-      # private-repo token) so the gated `.so` ship in the tarball — the ONLY way a consumer gets the
-      # engine, since eco-incorp/v12 is private and the fetch path is closed to them.
+      # `sdk/dist/artifacts/svm` only under `--fetch-v12-engines`. Run it explicitly with
+      # GITHUB_TOKEN so consumers get the `.so` files without access to the private packages.
       - name: Fetch + ship the SVM engine binaries
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -249,28 +240,105 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: npm version "$VERSION" --no-git-tag-version --allow-same-version
 
+      # Packed here, from this job's own build of the commit. The checks and lint jobs ran on their own
+      # builds of the same commit, not on these bytes. The publish job uploads these bytes and no others.
+      - name: Pack the tarball
+        id: pack
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/npm-tarball"
+          mkdir -p "$dir"
+          tarball="$dir/sauce-$VERSION.tgz"
+          pnpm pack --out "$tarball"
+          digest=$(sha256sum "$tarball" | cut -d' ' -f1)
+          echo "tarball_sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "packed sauce-$VERSION.tgz, sha256 $digest"
+
+      - name: Keep the tarball for the publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/npm-tarball/
+          if-no-files-found: error
+
+  # The only job with an OIDC token. It checks nothing out, installs nothing and runs no repository
+  # script: it takes the tarball `build` packed, refuses it unless its digest is the one `build`
+  # recorded, and publishes that file.
+  publish:
+    name: Publish @eco-incorp/sauce
+    needs: [plan, build]
+    if: needs.plan.outputs.released == 'true' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/npm-tarball
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm 11.5.1 or later. The bundled npm of Node 24 is checked, not
+      # replaced: this job installs nothing.
+      - name: Refuse an npm CLI without trusted publishing
+        run: |
+          set -euo pipefail
+          v=$(npm --version)
+          if ! printf '%s\n' 11.5.1 "$v" | sort -VC; then
+            echo "::error::npm $v cannot publish with trusted publishing, which needs 11.5.1 or later. Refusing to publish."
+            exit 1
+          fi
+
       # The plan REFUSES a version that npm already has, so when this runs the version is not on
       # npm, and publishing it is what ties it to $GITHUB_SHA. If it exists NOW, on any attempt, it
       # cannot be shown to come from this commit: another run, an old workflow file or a hand publish
       # put it there, and a re-run number says nothing about which. So this refuses and never skips.
       # The documented recovery does not need a skip: when `publish` succeeded and `release` failed,
-      # "Re-run failed jobs" re-runs `release` only. If this step itself failed after npm accepted the
-      # tarball, someone compares the registry's tarball with this commit's `pnpm pack` and tags by
-      # hand. npm records no `gitHead` for this package, so there is nothing to compare automatically.
-      - name: Publish to npmjs.com
+      # "Re-run failed jobs" re-runs `release` only. If this job itself failed after npm accepted the
+      # tarball, compare sha1 digests as RECOVERY above says. npm records no `gitHead` for this package,
+      # so there is nothing to compare automatically.
+      - name: Publish the built tarball to npmjs.com
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ needs.plan.outputs.version }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.tarball_sha256 }}
         run: |
           set -euo pipefail
           if npm view "@eco-incorp/sauce@$VERSION" version >/dev/null 2>&1; then
             echo "::error::@eco-incorp/sauce@$VERSION is already on npmjs.com, and nothing shows it was built from $GITHUB_SHA. Refusing to publish or tag."
             exit 1
           fi
-          pnpm publish --access public --no-git-checks
+          # An absolute path: npm reads a bare `dir/file.tgz` as a GitHub shorthand, so a relative
+          # path would make `npm publish` fetch a repository instead of this file.
+          tarball="$RUNNER_TEMP/npm-tarball/sauce-$VERSION.tgz"
+          actual=$(sha256sum "$tarball" | cut -d' ' -f1)
+          if [ -z "$EXPECTED_SHA256" ] || [ "$actual" != "$EXPECTED_SHA256" ]; then
+            echo "::error::$tarball has sha256 $actual, but build packed $EXPECTED_SHA256. Refusing to publish."
+            exit 1
+          fi
+          # The digest proves these are the bytes build packed. This proves they are this package at
+          # this version, as the tarball's own package.json says.
+          manifest=$(tar -xOzf "$tarball" package/package.json)
+          name=$(jq -r '.name' <<< "$manifest")
+          pkgver=$(jq -r '.version' <<< "$manifest")
+          if [ "$name" != "@eco-incorp/sauce" ] || [ "$pkgver" != "$VERSION" ]; then
+            echo "::error::$tarball is $name@$pkgver, not @eco-incorp/sauce@$VERSION. Refusing to publish."
+            exit 1
+          fi
+          # --provenance: npm attests this commit, workflow and run in the same upload, and refuses to
+          # upload when it cannot. Without the flag npm enables provenance by itself only when it can see
+          # the repository as public, and a failure there is silent.
+          npm publish "$tarball" --access public --provenance
 
-  # Tag and GitHub release, AFTER the publish and in their own job so the one with `contents:
-  # write` never holds NPM_TOKEN, and the one with NPM_TOKEN cannot write to the repository. The
+  # Tag and create the GitHub release in a separate job after npm accepts the package.
+  # Only this job can write to the repository. The
   # tag is created by `gh release create` on the commit the run built, so no branch is pushed to,
   # which the default-branch ruleset (pull request required) would refuse.
   #
