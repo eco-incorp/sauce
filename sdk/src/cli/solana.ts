@@ -3405,7 +3405,13 @@ async function checkedAllocation(
   if (prepared.stops === undefined || prepared.stops.unbounded !== undefined)
     return { prepared, allocation: RANKED };
   const reserved = await prepared.reserved();
-  if (sameStops(prepared.stops, reserved.stops)) return { prepared, allocation: RANKED };
+  // The same stops leave no second plan to check this one against, so nothing is simulated: where a
+  // DLMM swap's units are unreserved, that is the case the note exists for.
+  if (sameStops(prepared.stops, reserved.stops)) {
+    return (prepared.stops?.dlmmUnreserved ?? 0) > 0
+      ? unchecked("the reserved plan has the same stops, so the cook was not simulated")
+      : { prepared, allocation: RANKED };
+  }
   const { hasPot, simulate } = cookSimulator(input);
   if (!(await hasPot(prepared))) {
     return unchecked("the Pot is not created yet, so the cook cannot be simulated as it will run");

@@ -109,6 +109,11 @@ let copyReads:
   | undefined;
 // Runs once after a fork opens: a test makes the simulator unavailable from its first simulation on.
 let afterFork: (() => void) | undefined;
+// The next simulations report a cook that ran out of compute units. A cook here uses about 300,000
+// of the 1,400,000 its transaction asks for, so none runs out on its own: the run-out is injected
+// as the program's own "exceeded CUs meter" log, and every simulation after the injected ones runs
+// in LiteSVM for real, the reserved plan and the send included.
+let injectedRunOuts = 0;
 jest.unstable_mockModule("../src/cli/svm-fork.js", () => ({
   ...realFork,
   openFork: async (...args: Parameters<typeof realFork.openFork>) => {
@@ -121,7 +126,26 @@ jest.unstable_mockModule("../src/cli/svm-fork.js", () => ({
     const hook = afterFork;
     afterFork = undefined;
     hook?.();
-    return fork;
+    const wrapped: typeof fork = {
+      ...fork,
+      simulate: (transaction, watched) => {
+        if (injectedRunOuts === 0) return fork.simulate(transaction, watched);
+        injectedRunOuts--;
+        return {
+          ok: false,
+          err: { InstructionError: [0, "ProgramFailedToComplete"] },
+          logs: [
+            `Program ${ENGINE} invoke [1]`,
+            `Program ${ENGINE} consumed 1400000 of 1400000 compute units`,
+            `Program ${ENGINE} failed: exceeded CUs meter at BPF instruction`,
+          ],
+          units: 1_400_000n,
+          returnData: new Uint8Array(),
+          after: watched.map((key) => fork.account(key)),
+        };
+      },
+    };
+    return wrapped;
   },
 }));
 const { nodeIo, runCli } = await import("../src/cli/run.js");
@@ -279,6 +303,7 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
 
   // A test may move the bank's clock past a pool's dump: each one starts from the suite's own.
   afterEach(() => {
+    injectedRunOuts = 0;
     const clock = harness.svm.getClock();
     clock.unixTimestamp = BigInt(manifest.unixTimestamp) + 60n;
     harness.svm.setClock(clock);
@@ -832,6 +857,88 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
       afterFork = undefined;
       simulatorMissing = false;
     }
+  }, 300_000);
+
+  // The Pot exists, holds USDC for the swaps and an empty WSOL account, with the bank restored.
+  const fundPot = async () => {
+    if (!harness.svm.getAccount(pot).exists) {
+      const init = program("dlmm-orca-init", "function main(): Uint256 { return 0; }");
+      expect(json(await run(init))).toMatchObject({ cook: { status: "success" } });
+    }
+    restoreVenues(harness.svm);
+    setTokenAccount(harness, potWsol, WSOL, pot, 0n);
+    setTokenAccount(harness, potUsdc, USDC, pot, 1_000n * 10n ** 6n);
+  };
+  // The cook of the run-out tests: a DLMM swap and an Orca swap, with the Pot funded for both.
+  const runOutCook = async () => {
+    await fundPot();
+    const file = program(
+      "dlmm-orca-runout",
+      "function main(dlmm: Address, orca: Address, amountIn: Uint256, priceLimit: Uint256): Uint256 {\n" +
+        "  const fromDlmm = Meteora.DLMM.swap(dlmm, USDC, WSOL, amountIn, 1);\n" +
+        "  const fromOrca = Orca.Whirlpool.swap(orca, USDC, WSOL, amountIn, priceLimit, 1);\n" +
+        "  return fromDlmm + fromOrca;\n}\n",
+    );
+    const orca = pool("orca-whirlpool-sol-usdc");
+    const amount = 50n * 10n ** 6n;
+    const args = ["--args", DLMM_POOL, orca.pool, String(amount), String(priceAbove(orca.name))];
+    return { file, amount, args };
+  };
+  const txOf = (file: string, args: readonly string[]) =>
+    sauce(
+      "tx",
+      file,
+      "--chain",
+      "solana",
+      "--rpc-url",
+      SOLANA_URL,
+      "--owner",
+      owner.signer.address,
+      ...args,
+    );
+
+  it("simulate's reserved plan trades the DLMM swap and skips Orca once the first plans run out", async () => {
+    const { file, args } = await runOutCook();
+    // The first plan and both tightened plans run out; the reserved plan runs for real.
+    injectedRunOuts = 3;
+    const simulated = json(await simulate(file, ...args));
+    expect(injectedRunOuts).toBe(0);
+    expect(simulated).toMatchObject({ ok: true, computeAllocation: "reserved" });
+    expect(simulated.computeStops).toEqual([expect.objectContaining({ skipped: true })]);
+  }, 300_000);
+
+  it("run sends the reserved plan once the first plans run out: only the DLMM leg pays", async () => {
+    const { file, amount, args } = await runOutCook();
+    const before = tokenAmount(harness, potUsdc);
+    injectedRunOuts = 3;
+    const sent = json(await run(file, ...args));
+    expect(injectedRunOuts).toBe(0);
+    expect(sent).toMatchObject({ cook: { status: "success" }, computeAllocation: "reserved" });
+    expect(sent.computeStops).toEqual([expect.objectContaining({ skipped: true })]);
+    // A trading Orca leg would have taken its `amount` from the Pot too.
+    expect(tokenAmount(harness, potUsdc)).toBe(before - amount);
+  }, 300_000);
+
+  it("tx plans the same reserved plan as run once the first plans run out", async () => {
+    const { file, args } = await runOutCook();
+    injectedRunOuts = 3;
+    const tx = json(await txOf(file, args));
+    expect(injectedRunOuts).toBe(0);
+    expect(tx).toMatchObject({ computeAllocation: "reserved" });
+    expect(tx.computeStops).toEqual([expect.objectContaining({ skipped: true })]);
+  }, 300_000);
+
+  it("tx says unchecked, with the DLMM warning, when the reserved plan runs out too", async () => {
+    const { file, args } = await runOutCook();
+    injectedRunOuts = 4;
+    const tx = json(await txOf(file, args));
+    expect(injectedRunOuts).toBe(0);
+    expect(tx).toMatchObject({ computeAllocation: "unchecked" });
+    expect(tx.computeAllocationReason).toContain("the cook reverts in simulation with either plan");
+    expect(tx.computeAllocationReason).toContain(
+      "A Meteora DLMM swap's units are not reserved in this plan",
+    );
+    expect(tx.computeAllocationReason).toContain("simulate the cook before sending it");
   }, 300_000);
 
   it("refuses a pool no price-limit venue owns before the cook, and another venue's on chain", async () => {

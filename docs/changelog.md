@@ -135,10 +135,16 @@ No language change.
 
 ### The testing kit
 
-- **Changed (Solana): a cook with a Meteora DLMM swap runs out of compute units in the testing kit
-  rather than skipping its other swaps.** The kit budgets the other swaps without the DLMM swap's
-  ceiling, and it does not retry with less when a cook runs out, unlike `sauce run`. Such a cook
-  fails in the kit with a reason that says it ran out of compute units.
+- **Changed (Solana): in the testing kit, a cook with a Meteora DLMM swap budgets its other swaps
+  too, and can run out of compute units.** The kit does not retry with less, unlike `sauce run`;
+  such a cook fails with a reason that says it ran out of compute units.
+
+### SDK
+
+- **Changed (`@eco-incorp/sauce/svm`):** `SvmProgramStops` gains `dlmmUnreserved`, the Meteora DLMM
+  swaps whose units the first plan leaves out of its budget. `svmProgramStops` leaves the DLMM
+  ceiling out of that first plan, so a concentrated-liquidity swap beside a DLMM swap is budgeted
+  rather than skipped; the reserved plan still reserves it.
 
 ## SDK 1.3.0 — 2026-12-22
 
