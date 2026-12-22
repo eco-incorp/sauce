@@ -133,7 +133,11 @@ No language change.
   tightened plan fails. Two DLMM swaps behave the same way. `sauce tx` emits the first plan that
   passes simulation, or the first plan unchecked when it cannot simulate or none passes. Where the
   reserved plan has the same stops and fits the cap, nothing is simulated and `tx` emits the ranked
-  plan. `sauce simulate` and `sauce run` always simulate the plan, `run` before it sends anything.
+  plan. `sauce simulate` always simulates the plan, and `sauce run` always simulates the cook before
+  it sends it.
+
+- **Fixed (Solana): a cook with no Meteora DLMM swap whose tightened compute plan reverts in
+  simulation for another reason is refused by `sauce run` before it sets anything up.**
 
 ### The testing kit
 

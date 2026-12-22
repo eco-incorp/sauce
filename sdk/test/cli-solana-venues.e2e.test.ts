@@ -1054,6 +1054,63 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
     );
   }, 300_000);
 
+  // An Orca swap alone: no Meteora DLMM swap, so the first plan's stops are tightened, not repaired.
+  // The first plan runs out, and the cook is then simulated with the venues given 60% of their budget.
+  const orcaRunOut = async () => {
+    await fundPot();
+    const file = program(
+      "orca-runout",
+      "function main(pool: Address, amountIn: Uint256, priceLimit: Uint256): Uint256 {\n" +
+        "  return Orca.Whirlpool.swap(pool, USDC, WSOL, amountIn, priceLimit, 1);\n}\n",
+    );
+    const orca = pool("orca-whirlpool-sol-usdc");
+    const amount = 50n * 10n ** 6n;
+    const args = ["--args", orca.pool, String(amount), String(priceAbove(orca.name))];
+    return { file, amount, args };
+  };
+  const tightenedRevert =
+    "the cook runs out of compute units with its stops as worked out, and reverts in simulation " +
+    "for another reason with the venues given 60% of their budget";
+
+  it("simulate settles a cook with no DLMM swap unchecked when its tightened plan reverts for another reason", async () => {
+    const { file, args } = await orcaRunOut();
+    injected = ["units", "failed"];
+    const simulated = await simulate(file, ...args);
+    expect(injected).toEqual([]);
+    expect(simulated.code).toBe(1);
+    expect(JSON.parse(simulated.stdout)).toMatchObject({
+      reverted: true,
+      computeAllocation: "unchecked",
+      computeAllocationReason: tightenedRevert,
+    });
+    expect(simulated.stderr).toContain(
+      `compute stops: no plan passed in simulation: ${tightenedRevert}`,
+    );
+  }, 300_000);
+
+  it("run sends nothing when a cook with no DLMM swap has its tightened plan revert for another reason", async () => {
+    const { file, args } = await orcaRunOut();
+    const before = tokenAmount(harness, potUsdc);
+    injected = ["units", "failed"];
+    const sent = await run(file, ...args);
+    expect(injected).toEqual([]);
+    expect(sent.code).toBe(1);
+    expect(sent.stderr).toContain(
+      `compute stops: no plan passed in simulation: ${tightenedRevert}`,
+    );
+    expect(tokenAmount(harness, potUsdc)).toBe(before);
+  }, 300_000);
+
+  it("run still sends a cook with no DLMM swap whose tightened plan passes after the first plan runs out", async () => {
+    const { file, amount, args } = await orcaRunOut();
+    const before = tokenAmount(harness, potUsdc);
+    injected = ["units"];
+    const sent = json(await run(file, ...args));
+    expect(injected).toEqual([]);
+    expect(sent).toMatchObject({ cook: { status: "success" }, computeAllocation: "ranked" });
+    expect(tokenAmount(harness, potUsdc)).toBe(before - amount);
+  }, 300_000);
+
   it("refuses a pool no price-limit venue owns before the cook, and another venue's on chain", async () => {
     const file = program(
       "orca-refused",

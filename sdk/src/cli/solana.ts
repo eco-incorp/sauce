@@ -2575,6 +2575,14 @@ const noPlanPassed = (reason: string): ComputeAllocation => ({
   settled: true,
 });
 
+/**
+ * What a settled tightened plan says: the cook ran out of compute units with its stops as worked
+ * out, and the plan at `scale` of the venues' budget reverted in simulation for another reason.
+ */
+const tightenedReverted = (scale: number): string =>
+  "the cook runs out of compute units with its stops as worked out, and reverts in simulation " +
+  `for another reason with the venues given ${Math.round(scale * 100)}% of their budget`;
+
 const logsOf = (out: CommandOutput): string[] =>
   Array.isArray(out.json.logs) ? (out.json.logs as string[]) : [];
 const ranOut = (out: CommandOutput): boolean =>
@@ -2744,6 +2752,10 @@ async function withStops(first: Prepared, input: SvmCookInput): Promise<CheckedA
       }
       prepared = await prepared.restop(undefined, scale);
       output = await simulate(prepared);
+      if (output.json.ok === false && !ranOut(output)) {
+        allocation = noPlanPassed(tightenedReverted(scale));
+        break;
+      }
     }
   }
   const stops = prepared.stops;
