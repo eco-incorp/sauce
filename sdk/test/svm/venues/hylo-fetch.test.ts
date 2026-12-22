@@ -8,6 +8,7 @@
 import { resolve } from "node:path";
 import {
   hylo,
+  hyloMintOut,
   hyloRedeemCapacity,
   hyloRedeemOut,
   liveStateFrom,
@@ -15,7 +16,7 @@ import {
   USDC_PAIR_ACCOUNT,
   USDC_USD_PYTH_FEED,
 } from "../../../src/svm/venues/hylo/index.js";
-import type { HyloPoolConfig } from "../../../src/svm/venues/hylo/index.js";
+import type { HyloMintState, HyloPoolConfig } from "../../../src/svm/venues/hylo/index.js";
 import type { AccountBytesMap } from "../../../src/svm/venues/types.js";
 import { fixtureBytesMap, fixtureLoader, loadFixtures } from "../fixtures.js";
 
@@ -68,6 +69,27 @@ describe("hylo fetchPoolConfig on the upgraded Hylo account", () => {
       intervalSecsAtFetch: 60n,
       priceScale: 10n,
     });
+  });
+});
+
+describe("hylo quote helpers keep the signatures the export has always had", () => {
+  it("prices the mint from the five fields it always read, typed as HyloMintState", () => {
+    // A literal of only those five fields type-checks; a required redeem-only field would not.
+    const mint: HyloMintState = {
+      feeBits: 0n,
+      vsupply: 1_000_000_000_000n,
+      priceRaw: 100_000_000n,
+      confRaw: 0n,
+      vaultBalance: 0n,
+    };
+    // 1 USDC at a price of exactly 1.00 (raw 100000000, exponent -8) and a zero fee: 1 hyUSD.
+    expect(hyloMintOut(mint, 10n, 1_000_000n)).toBe(1_000_000n);
+  });
+
+  it("takes the redeem's price scale second and the input last, so distinct values cannot swap", () => {
+    const live = liveStateFrom(fixtureBytesMap(fixtures));
+    // The redeem pays at par less its 20 bps fee: 1e6 in pays 998000, whatever the scale is.
+    expect(hyloRedeemOut(live, 7n, 1_000_000n)).toBe(998_000n);
   });
 });
 
