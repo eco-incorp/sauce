@@ -103,6 +103,11 @@
     },
     {
       "fixture": "svm-exact-in-programs",
+      "name": "hylo-upgraded",
+      "licence": "closed source (no public program source)"
+    },
+    {
+      "fixture": "svm-exact-in-programs",
       "name": "hylo-stability-pool",
       "licence": "closed source (no public program source)"
     },

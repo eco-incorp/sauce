@@ -1,0 +1,23 @@
+{
+  "slot": 484279770,
+  "unixTimestamp": "1797873187",
+  "scope": "One finalized read at slot 484279770, as two getMultipleAccounts calls that both reported that slot: the Hylo exchange account and the six accounts hylo.fetchPoolConfig reads (the USDC/hyUSD mints, the UsdcPair, the USDC/USD Pyth feed and the USDC collateral vault). Each file is the account as the cluster held it at that slot, with its owner and lamports.",
+  "source": "Mainnet-beta RPC from the gitignored sdk/fixtures.rpc.config.json (no endpoint recorded here).",
+  "hylo": {
+    "address": "9cd2sAfbBvKs4SX9YKo4dcjwP3TgTVQ8dT5koshGcDND",
+    "owner": "HYEXCHtHkBagdStcJCp3xbbb9B7sdMdWXFNj6mdsG4hn",
+    "dataLength": 639,
+    "note": "Was 511 bytes until an on-chain migration appended 128 bytes at slot 481925614 (zero-filled at that moment; that slot comes from an earlier capture's provenance and is not re-read here, since this RPC serves no history that far back). The fields the adapter reads keep their offsets. protocol_paused is byte 478 in the hylo-idl 2.8.0 Borsh layout: every field before it has a size on docs.rs (FeePair 18 bytes, UFixValue64 9, and the rest), and the sum plus the 8-byte discriminator is 478."
+  },
+  "venueProgram": "HYEXCHtHkBagdStcJCp3xbbb9B7sdMdWXFNj6mdsG4hn",
+  "venueLastDeployedSlot": 484009318,
+  "venueSha256": "a201e7c87edcd8a8226e1d28096820165ba016f04f956642e67dce5a3a9c37eb",
+  "fixtureSha256": {
+    "test/svm/fixtures/hylo-upgraded/hylo.json": "6ae7277ae491518f9a01389244b7850b106d6996fb333b26d7f928a7fb451192",
+    "test/svm/fixtures/hylo-upgraded/usdc-pair.json": "b4d4688e3e2fe4f8140acc4acc7781fa796736c72424d3396f37bea29dd3fb60",
+    "test/svm/fixtures/hylo-upgraded/usdc-vault.json": "ea91a36201fde53488fbbee7c7527d10eba192f9440c3ecba367faa2c128dc8b",
+    "test/svm/fixtures/hylo-upgraded/usdc-usd-feed.json": "cd80b34c37bc6745f21469e0d1603835bea42235edee81fbf1825206c5270a36",
+    "test/svm/fixtures/hylo-upgraded/usdc-mint.json": "a7877e6dea4c1736bda11baf6ff5b12dfa33856d88316585b47fbab460334956",
+    "test/svm/fixtures/hylo-upgraded/stablecoin-mint.json": "8b61d7a99f5719ab8abdcb30556f1cb35c5b004b50fb2475413d90ac8877c3b9"
+  }
+}

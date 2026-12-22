@@ -348,6 +348,13 @@
       "redeploySlot": 465473117
     },
     {
+      "name": "hylo-upgraded",
+      "programId": "HYEXCHtHkBagdStcJCp3xbbb9B7sdMdWXFNj6mdsG4hn",
+      "file": "hylo-upgraded.so.gz",
+      "sha256": "a201e7c87edcd8a8226e1d28096820165ba016f04f956642e67dce5a3a9c37eb",
+      "redeploySlot": 484009318
+    },
+    {
       "name": "hylo-stability-pool",
       "programId": "HysTabVUfmQBFcmzu1ctRd1Y1fxd66RBpboy1bmtDSQQ",
       "file": "hylo-stability-pool.so.gz",

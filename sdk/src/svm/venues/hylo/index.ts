@@ -63,11 +63,14 @@
  * on `publish_time` alone while failing the real program's `posted_slot` check,
  * in which case the real CPI reverts loudly rather than silently mispricing —
  * no fund-safety gap, just a slightly less proactive self-drop); and
- * (3) the REDEEM leg's two REAL on-chain caps — `UsdcPair.virtual_stablecoin.supply`
- * (a burn-underflow revert bound) and the USDC collateral vault's live SPL
- * balance (an insufficient-liquidity revert bound) — both enforced as a
- * CAPACITY CLAMP on the ladder (see CAPACITY below), not a prepare-time
- * self-drop, because they are amount-DEPENDENT, not pool-state-dependent.
+ * (3) the REDEEM leg's three REAL on-chain caps — `UsdcPair.virtual_stablecoin.supply`
+ * (a burn-underflow revert bound), the USDC collateral vault's live SPL balance
+ * (an insufficient-liquidity revert bound), and the reserve floor the vault must stay
+ * at or above after a redeem (`UsdcPair` bytes 82..91, `UsdcReserveBelowMinimum`) — all
+ * enforced as a CAPACITY CLAMP in the fragment (see CAPACITY below), not a prepare-time
+ * self-drop, because they are amount-DEPENDENT, not pool-state-dependent. The hyUSD mint's
+ * supply and the room the hyUSD fee vault has left for the fee are a further clamp of the same
+ * kind, held for parity with sauce-recipes and not measured as a program refusal (see CAPACITY).
  * The MINT leg has NO practical cap (`max_input_ungated` is
  * `UFix64::<N9>(u64::MAX).convert::<N6>()`, an arithmetic-safety bound only —
  * so `emitSetup` bakes an UNCAPPED sentinel for `aToB`, matching this ladder
@@ -86,37 +89,41 @@
  *   fee, D — lets this port use ONLY the floored `Math.mulDiv` intrinsic the
  *   SVM codegen exposes, with no separate ceil primitive.)
  *
- *   REDEEM (bToA, hyUSD amount x, 6dp -> USDC, 6dp), CAPACITY-CLAMPED at `icap`
- *   (the tighter of the vsupply-implied and vault-implied input caps, see
- *   CAPACITY below) before evaluating:
- *     remainN6  = floor(x * (10000-fee) / 10000)     // FeeExtract, gates BurnUnderflow
- *     remainN9  = remainN6 * 1000
- *     outN9     = floor(remainN9 * 1e9 / priceUpperN9)    // stablecoin_to_withdrawal
- *     out       = floor(outN9 / 1000)
+ *   REDEEM (bToA, hyUSD amount x, 6dp -> USDC, 6dp), measured on the upgraded program's ELF
+ *   (sha256 a201e7c8…) with the live fixture accounts at slot 484279770: the redeem charges
+ *   `redeem_fee` (UsdcPair bytes 55..63, 20 bps), not the mint fee, and inside the par band it
+ *   pays the remainder out at PAR, one base unit for one:
+ *     remainN6  = floor(x * (10000-redeemFee) / 10000)     // FeeExtract
+ *     out       = remainN6                                 // par: no price in the payout
+ *   The redeem is refused (quote 0) outside the par band (ParToleranceExceeded, 13115), when
+ *   the oracle's confidence exceeds its tolerance (measured: confRaw 149966 paid, 149967 refused
+ *   with 13011), below the reserve floor, and for any input above the capacity (see CAPACITY).
+ *   The band is |priceRaw * priceScale - 1e9| <= parTolerance (UsdcPair bytes 46..54, N9,
+ *   exponent -9); the edge at one tolerance is measured inside (paid), and one raw unit past it
+ *   is measured refused, on both sides.
  *
- *   priceLowerN9 = (priceRaw - confRaw) * priceScale, priceUpperN9 = (priceRaw
- *   + confRaw) * priceScale — `PriceRange::from_conf`, using the LIVE price/conf
+ *   The MINT prices at priceLowerN9 = (priceRaw - confRaw) * priceScale (`PriceRange::from_conf`),
+ *   using the LIVE price/conf
  *   words (read every trade) but a `priceScale` (= 10^(9-|exponent|)) BAKED at
  *   prepare time from the feed's exponent (a Pyth exponent is metadata that
  *   essentially never changes trade-to-trade — the same "immutable curve
  *   constant, baked once" treatment this repo's other closed-form ladders give
  *   their own pool constants, e.g. perena.ts's WAD rescale).
  *
- * CAPACITY (redeem only — exact inverse-floor derivation, proven by brute-force
- * sweep in hylo.test.ts): the largest `remaining` R for which
- * `floor(R/1000*1e9/P)/1000 <= V` (the vault cap) is
- * `rMaxForVault(V,P) = floor(((V+1)*P - 1) / 1e9)`, and the largest raw input
- * `in` for which `floor(in*(D-fee)/D) <= target` (either `vsupply` or the
- * vault-implied `rMaxForVault` above) is
- * `maxInForRemainingCap(target,fee) = floor(((target+1)*D - 1) / (D-fee))`
- * — both from the integer identity `floor(y/D) <= W  <=>  y < (W+1)*D`. The
- * ladder's `icap` is the MIN of the two `maxInForRemainingCap` results. This
- * is a real, exact liquidity cap (unlike most other families' CP/stable
- * curves, which self-limit asymptotically) — Hylo's redeem is LINEAR pre-cap,
- * so without an explicit clamp the curve would promise more than the real
- * vault/burn-underflow bound can deliver past the cap (a REVERT of the whole
- * cook, not a graceful shortfall) — capped, the curve is linear-then-flat,
- * which is monotone and concave (as required).
+ * CAPACITY (redeem only): the redeem pays `remainN6` at par, so the program accepts an input
+ * `x` only while `remainN6 <= payable`, where `payable` is the virtual supply (its burn
+ * underflows past it) and the vault's balance less the reserve floor (`UsdcReserveBelowMinimum`
+ * past it). The largest such `x` is `maxInForRemainingCap(payable, fee) = floor(((payable+1)*D -
+ * 1) / (D-fee))`, from the integer identity `floor(y/D) <= W  <=>  y < (W+1)*D`. The capacity is
+ * zero wherever the program refuses (see hyloRedeemCapacity). The fragment computes the same
+ * capacity on chain and quotes zero for any input above it, so a route never selects a redeem the
+ * program would revert; the swap's own amount is the caller's, and the quote gates it.
+ *
+ * The SDK also bounds `payable` by the hyUSD mint's supply, and bounds the capacity by the room
+ * the hyUSD fee vault has for the fee: `(U64 - feeVaultBalance) * D / fee`, the largest input whose
+ * fee still fits the vault. These are sauce-recipes' two redeem caps, held for parity; the program
+ * is not measured to refuse at either, and a zero redeem fee never caps by the fee vault. As in
+ * sauce-recipes, the capacity is at most U64, the largest amount an instruction carries.
  *
  * PDA DERIVATION (all fixed, no RPC needed to compute — only to READ their
  * data): `hylo` = PDA(["hylo"]); `usdc_pair` = PDA(["usdc_pair"]);
@@ -192,8 +199,10 @@ const REDEEM_STABLECOIN_USDC_DISCRIMINATOR = Uint8Array.from([170, 237, 98, 104,
 /** Option<SlippageConfig>::None — this venue's own optional slippage guard, unused (see module header CPI). */
 const SLIPPAGE_CONFIG_NONE = Uint8Array.from([0]);
 
-// ---- Hylo account (511 bytes incl. 8-byte disc) — offsets IDL-derived, see module header ----
-export const HYLO_ACCOUNT_SIZE = 511;
+// ---- Hylo account (639 bytes incl. 8-byte disc) — offsets IDL-derived, see module header.
+// It was 511 until an on-chain migration appended 128 bytes (mainnet slot 481925614); every field
+// read here keeps its offset.
+export const HYLO_ACCOUNT_SIZE = 639;
 /** sha256('account:Hylo')[0..8]. */
 export const HYLO_DISCRIMINATOR = [0x72, 0xa1, 0xa9, 0xd2, 0xcc, 0xaf, 0x95, 0xae];
 const OFF_HYLO_PROTOCOL_PAUSED = 478;
@@ -207,6 +216,37 @@ const OFF_ORACLE_INTERVAL_SECS = 19; // u64
 const OFF_ORACLE_CONF_TOLERANCE_BITS = 27; // UFixValue64 { bits @27..35, exp @35 } — always -9 (N9)
 const OFF_VIRTUAL_STABLECOIN_SUPPLY_BITS = 36; // UFixValue64 { bits @36..44, exp @44 } — always -6 (N6)
 const OFF_USDC_PAIR_PAUSED = 45;
+/** UFixValue64 { bits @27..35, exp @35 } — the oracle's confidence tolerance (N9). */
+const OFF_CONF_TOLERANCE_EXP = 35;
+/** -9 as an i8: the confidence tolerance's exponent. */
+const CONF_TOLERANCE_EXP_BYTE = 0xf7;
+/**
+ * The redeem's reserve floor: a UFixValue64 the USDC vault must stay at or above after a redeem.
+ * The on-chain IDL names bytes 82..173 `_reserved`, but the program's redeem reads 82..90 as this
+ * floor (measured on the new image, see the commit). Its exponent must be -6 or the program refuses
+ * the redeem.
+ */
+const OFF_RESERVE_FLOOR_BITS = 82; // u64 N6 USDC when the exponent is -6
+const OFF_RESERVE_FLOOR_EXP = 90; // i8
+/** -6 as an i8. */
+const RESERVE_FLOOR_EXP_BYTE = 0xfa;
+/**
+ * The redeem's fee: a UFixValue64 { bits @55..63, exp @63 } in N4 bps (20 bps on the live pair).
+ * The mint charges the mint fee at OFF_SWAP_FEE_BITS (bytes 10..18); the redeem charges this one,
+ * measured on the new image (the mint fee is 0 there).
+ */
+const OFF_REDEEM_FEE_BITS = 55;
+const OFF_REDEEM_FEE_EXP = 63;
+/** -4 as an i8. */
+const REDEEM_FEE_EXP_BYTE = 0xfc;
+/**
+ * The par tolerance: a UFixValue64 { bits @46..54, exp @54 } in N9. A redeem settles at par when the
+ * USDC/USD price is within it of 1; outside it the program refuses (ParToleranceExceeded, 13115).
+ */
+const OFF_PAR_TOLERANCE_BITS = 46;
+const OFF_PAR_TOLERANCE_EXP = 54;
+/** -9 as an i8. */
+const PAR_TOLERANCE_EXP_BYTE = 0xf7;
 
 // ---- PriceUpdateV2 (pyth-solana-receiver) — offsets confirmed against the real USDC/USD feed account ----
 const OFF_PYTH_VERIFICATION_LEVEL = 40; // enum tag: 0=Partial(+1 byte), 1=Full
@@ -217,10 +257,13 @@ const OFF_PYTH_PUBLISH_TIME = 93; // i64
 
 // ---- SPL token account (collateral vault) ----
 const TOKEN_ACCOUNT_AMOUNT_OFFSET = 64; // u64, no discriminator prefix (native SPL layout)
+/** The SPL mint's supply (hyUSD): a u64 after the 36-byte mint-authority COption. */
+const MINT_SUPPLY_OFFSET = 36;
 
 const N4_ONE = 10_000n;
 const N9_ONE = 1_000_000_000n;
 const N6_TO_N9 = 1_000n;
+const U64_MAX = (1n << 64n) - 1n;
 /** floor(a*b/c), 0 on a non-positive denominator (mirrors the engine's Math.mulDiv/DIV rule). */
 function mulDivFloor(a: bigint, b: bigint, c: bigint): bigint {
   return c <= 0n ? 0n : (a * b) / c;
@@ -235,18 +278,6 @@ function maxInForRemainingCap(target: bigint, fee: bigint, denom: bigint = N4_ON
   const kept = denom - fee;
   if (kept <= 0n) return 0n;
   return ((target + 1n) * denom - 1n) / kept;
-}
-
-/**
- * Largest `remaining` (N6, post-fee hyUSD) for which the resulting USDC
- * withdrawal stays `<= vaultBalance` (N6) at price `priceUpperN9` — the
- * exact inverse of `stablecoin_to_withdrawal`'s double floor (see module
- * header CAPACITY).
- */
-function maxRemainingForVault(vaultBalance: bigint, priceUpperN9: bigint): bigint {
-  if (priceUpperN9 <= 0n) return 0n;
-  const r = ((vaultBalance + 1n) * priceUpperN9 - 1n) / N9_ONE;
-  return r < 0n ? 0n : r;
 }
 
 export interface HyloPoolConfig extends PoolConfig {
@@ -414,8 +445,8 @@ export function hyloGate(cfg: PoolConfig, now: bigint): void {
  */
 export class SvmHyloDriftError extends Error {}
 
-/** Live oracle + pair state a quote needs — read fresh (not cached) every trade. */
-interface HyloLiveState {
+/** The pair and oracle state the mint quote needs, read fresh (not cached) every trade. */
+export interface HyloMintState {
   feeBits: bigint; // N4
   vsupply: bigint; // N6
   priceRaw: bigint;
@@ -423,24 +454,55 @@ interface HyloLiveState {
   vaultBalance: bigint; // N6, only meaningful for the redeem direction
 }
 
-function liveStateFrom(state: AccountBytesMap): HyloLiveState {
+/** Live oracle + pair state a redeem quote needs — read fresh (not cached) every trade. */
+export interface HyloLiveState extends HyloMintState {
+  reserveFloorBits: bigint; // the reserve floor's mantissa, N6 when reserveFloorExpByte is RESERVE_FLOOR_EXP_BYTE
+  reserveFloorExpByte: number; // the floor's exponent as its raw i8 byte
+  redeemFeeBits: bigint; // N4, the redeem's fee (feeBits is the mint's)
+  redeemFeeExpByte: number;
+  parToleranceBits: bigint; // N9, the par band's half-width
+  parToleranceExpByte: number;
+  confToleranceBits: bigint; // N9, the oracle's confidence tolerance (conf * 1e9 <= tolerance * price)
+  confToleranceExpByte: number;
+  /** The hyUSD mint's total supply, N6 — the redeem's clamp on what it may pay out. */
+  stablecoinMintSupply: bigint;
+  /** The hyUSD fee vault's balance, N6 — the room left for the redeem fee (see hyloRedeemCapacity). */
+  stablecoinFeeVaultBalance: bigint;
+}
+
+export function liveStateFrom(state: AccountBytesMap): HyloLiveState {
   const pair = state[USDC_PAIR_ACCOUNT];
   const pyth = state[USDC_USD_PYTH_FEED];
   const vault = state[USDC_COLLATERAL_VAULT];
+  const mint = state[HYUSD_MINT];
+  const feeVault = state[STABLECOIN_FEE_VAULT];
   if (pair === undefined) throw new Error(`${SLUG} reference is missing ${USDC_PAIR_ACCOUNT}`);
   if (pyth === undefined) throw new Error(`${SLUG} reference is missing ${USDC_USD_PYTH_FEED}`);
   if (vault === undefined) throw new Error(`${SLUG} reference is missing ${USDC_COLLATERAL_VAULT}`);
+  if (mint === undefined) throw new Error(`${SLUG} reference is missing ${HYUSD_MINT}`);
+  if (feeVault === undefined)
+    throw new Error(`${SLUG} reference is missing ${STABLECOIN_FEE_VAULT}`);
   return {
     feeBits: readUintLE(pair, OFF_SWAP_FEE_BITS, 8),
     vsupply: readUintLE(pair, OFF_VIRTUAL_STABLECOIN_SUPPLY_BITS, 8),
     priceRaw: readUintLE(pyth, OFF_PYTH_PRICE, 8),
     confRaw: readUintLE(pyth, OFF_PYTH_CONF, 8),
     vaultBalance: readUintLE(vault, TOKEN_ACCOUNT_AMOUNT_OFFSET, 8),
+    reserveFloorBits: readUintLE(pair, OFF_RESERVE_FLOOR_BITS, 8),
+    reserveFloorExpByte: Number(readUintLE(pair, OFF_RESERVE_FLOOR_EXP, 1)),
+    redeemFeeBits: readUintLE(pair, OFF_REDEEM_FEE_BITS, 8),
+    redeemFeeExpByte: Number(readUintLE(pair, OFF_REDEEM_FEE_EXP, 1)),
+    parToleranceBits: readUintLE(pair, OFF_PAR_TOLERANCE_BITS, 8),
+    parToleranceExpByte: Number(readUintLE(pair, OFF_PAR_TOLERANCE_EXP, 1)),
+    confToleranceBits: readUintLE(pair, OFF_ORACLE_CONF_TOLERANCE_BITS, 8),
+    confToleranceExpByte: Number(readUintLE(pair, OFF_CONF_TOLERANCE_EXP, 1)),
+    stablecoinMintSupply: readUintLE(mint, MINT_SUPPLY_OFFSET, 8),
+    stablecoinFeeVaultBalance: readUintLE(feeVault, TOKEN_ACCOUNT_AMOUNT_OFFSET, 8),
   };
 }
 
 /** TS mirror of the emitted mint (aToB) fragment. */
-export function hyloMintOut(live: HyloLiveState, priceScale: bigint, x: bigint): bigint {
+export function hyloMintOut(live: HyloMintState, priceScale: bigint, x: bigint): bigint {
   if (x <= 0n) return 0n;
   const { feeBits, priceRaw, confRaw } = live;
   if (feeBits >= N4_ONE) return 0n;
@@ -452,29 +514,69 @@ export function hyloMintOut(live: HyloLiveState, priceScale: bigint, x: bigint):
   return outN9 / N6_TO_N9;
 }
 
-/** The redeem-direction input cap (see module header CAPACITY) — 0 when the pool is unquotable. */
+/**
+ * The redeem-direction input cap (see module header CAPACITY): the largest input the program accepts,
+ * zero when it refuses every redeem — a redeem fee whose exponent is not -4, a reserve floor or par
+ * tolerance whose exponent is not -6 or -9, or a price outside the par band. Otherwise the redeem pays
+ * its remainder out at par, so the remainder must stay within the virtual supply and within what the
+ * vault pays above its reserve floor, and within the hyUSD mint's supply; and the fee the input pays
+ * must fit the room the hyUSD fee vault has left (sauce-recipes' second cap). The capacity is at
+ * most U64, as sauce-recipes' is.
+ */
 export function hyloRedeemCapacity(live: HyloLiveState, priceScale: bigint): bigint {
-  const { feeBits, priceRaw, confRaw, vsupply, vaultBalance } = live;
-  if (feeBits >= N4_ONE) return 0n;
-  if (priceRaw <= confRaw) return 0n;
-  const priceUpperN9 = (priceRaw + confRaw) * priceScale;
-  const cap1 = maxInForRemainingCap(vsupply, feeBits);
-  const rMax = maxRemainingForVault(vaultBalance, priceUpperN9);
-  const cap2 = maxInForRemainingCap(rMax, feeBits);
-  return cap1 < cap2 ? cap1 : cap2;
+  const {
+    redeemFeeBits,
+    redeemFeeExpByte,
+    reserveFloorBits,
+    reserveFloorExpByte,
+    parToleranceBits,
+    parToleranceExpByte,
+    confToleranceBits,
+    confToleranceExpByte,
+    priceRaw,
+    confRaw,
+    vsupply,
+    vaultBalance,
+    stablecoinMintSupply,
+    stablecoinFeeVaultBalance,
+  } = live;
+  if (redeemFeeBits >= N4_ONE) return 0n;
+  if (redeemFeeExpByte !== REDEEM_FEE_EXP_BYTE) return 0n;
+  if (reserveFloorExpByte !== RESERVE_FLOOR_EXP_BYTE) return 0n;
+  if (parToleranceExpByte !== PAR_TOLERANCE_EXP_BYTE) return 0n;
+  if (confToleranceExpByte !== CONF_TOLERANCE_EXP_BYTE) return 0n;
+  const priceN9 = priceRaw * priceScale;
+  const distance = priceN9 > N9_ONE ? priceN9 - N9_ONE : N9_ONE - priceN9;
+  if (distance > parToleranceBits) return 0n;
+  // The oracle's confidence must stay within its tolerance (measured: confRaw 149967 refused, 149966 paid).
+  if (confRaw * N9_ONE > confToleranceBits * priceRaw) return 0n;
+  // The program refuses below the floor even a redeem that pays nothing (measured: vault 1, input 1).
+  if (vaultBalance < reserveFloorBits) return 0n;
+  const spendable = vaultBalance - reserveFloorBits;
+  let payable = spendable < vsupply ? spendable : vsupply;
+  if (stablecoinMintSupply < payable) payable = stablecoinMintSupply;
+  let capacity = maxInForRemainingCap(payable, redeemFeeBits);
+  // sauce-recipes' outer bound: an instruction amount is a u64, so no larger input is quoted.
+  if (capacity > U64_MAX) capacity = U64_MAX;
+  // sauce-recipes' second cap: the fee an input pays must fit the hyUSD fee vault. A zero fee pays
+  // nothing into it, so it never caps.
+  if (redeemFeeBits > 0n) {
+    const feeRoom = ((U64_MAX - stablecoinFeeVaultBalance) * N4_ONE) / redeemFeeBits;
+    if (feeRoom < capacity) capacity = feeRoom;
+  }
+  return capacity;
 }
 
-/** TS mirror of the emitted redeem (bToA) fragment — `x` already clamped to the capacity above. */
-export function hyloRedeemOut(live: HyloLiveState, priceScale: bigint, x: bigint): bigint {
+/**
+ * TS mirror of the emitted redeem (bToA) fragment: the input less the redeem fee, paid at par.
+ * `x` is already clamped to the capacity above. `_priceScale` is not used: the redeem pays at par.
+ * The argument keeps the three-argument signature `hyloRedeemOut(live, priceScale, x)` that main
+ * exports, so a caller of the export is not broken.
+ */
+export function hyloRedeemOut(live: HyloLiveState, _priceScale: bigint, x: bigint): bigint {
   if (x <= 0n) return 0n;
-  const { feeBits, priceRaw, confRaw } = live;
-  if (feeBits >= N4_ONE) return 0n;
-  if (priceRaw <= confRaw) return 0n;
-  const priceUpperN9 = (priceRaw + confRaw) * priceScale;
-  const remainN6 = mulDivFloor(x, N4_ONE - feeBits, N4_ONE);
-  const remainN9 = remainN6 * N6_TO_N9;
-  const outN9 = mulDivFloor(remainN9, N9_ONE, priceUpperN9);
-  return outN9 / N6_TO_N9;
+  if (live.redeemFeeBits >= N4_ONE) return 0n;
+  return mulDivFloor(x, N4_ONE - live.redeemFeeBits, N4_ONE);
 }
 
 /**
@@ -489,10 +591,16 @@ function quoteAccounts(_cfg: PoolConfig): VenueAccount[] {
   // ON-CHAIN fragment never reads it (see emitSetup) — depthReserves/continuousFees (the
   // off-chain relative-depth ranking, not the compiled bytecode) read it for BOTH directions, and
   // omitting it here for aToB would leave `state` missing the account those need at prepare time.
+  // The hyUSD mint and fee vault are attached the same way, in both directions: the redeem's caps
+  // read them (see hyloRedeemCapacity), and referenceQuote reads the live state for both directions,
+  // so a state without them would throw there. A cook that also swaps shares these slots, since
+  // swapAccounts names the same refs.
   return [
     { ref: `${SLUG}:pair`, address: USDC_PAIR_ACCOUNT },
     { ref: `${SLUG}:pyth`, address: USDC_USD_PYTH_FEED },
     { ref: `${SLUG}:vault`, address: USDC_COLLATERAL_VAULT },
+    { ref: `${SLUG}:stablecoinMint`, address: HYUSD_MINT },
+    { ref: `${SLUG}:stablecoinFeeVault`, address: STABLECOIN_FEE_VAULT },
   ];
 }
 
@@ -515,8 +623,9 @@ function emitQuote(cfg: PoolConfig, i: number, amountIn: bigint): string {
 function readLines(c: HyloPoolConfig, p: string): string[] {
   // Account model (RS/svm target): reads go through main()'s ordered `acc<k>`
   // params (k = the ref's index in quoteAccounts) — [pair=acc0, pyth=acc1,
-  // vault=acc2] — not `accountUint("<ref>", …)`. `accountUint` lowered to
-  // CAST_LE, so `.toLe()` is the exact endianness match.
+  // vault=acc2, stablecoin mint=acc3, stablecoin fee vault=acc4] — not
+  // `accountUint("<ref>", …)`. `accountUint` lowered to CAST_LE, so `.toLe()` is the exact
+  // endianness match.
   const pair = "acc0";
   const pyth = "acc1";
   const lines = [
@@ -526,9 +635,21 @@ function readLines(c: HyloPoolConfig, p: string): string[] {
   ];
   if (c.direction === "bToA") {
     const vault = "acc2";
+    const mint = "acc3";
+    const feeVault = "acc4";
     lines.push(
       `  const ${p}vsupply = svm.sload(${pair}, ${OFF_VIRTUAL_STABLECOIN_SUPPLY_BITS}, 8).toLe();`,
       `  const ${p}vault = svm.sload(${vault}, ${TOKEN_ACCOUNT_AMOUNT_OFFSET}, 8).toLe();`,
+      `  const ${p}floor = svm.sload(${pair}, ${OFF_RESERVE_FLOOR_BITS}, 8).toLe();`,
+      `  const ${p}floorExp = svm.sload(${pair}, ${OFF_RESERVE_FLOOR_EXP}, 1).toLe();`,
+      `  const ${p}rfee = svm.sload(${pair}, ${OFF_REDEEM_FEE_BITS}, 8).toLe();`,
+      `  const ${p}rfeeExp = svm.sload(${pair}, ${OFF_REDEEM_FEE_EXP}, 1).toLe();`,
+      `  const ${p}parBits = svm.sload(${pair}, ${OFF_PAR_TOLERANCE_BITS}, 8).toLe();`,
+      `  const ${p}parExp = svm.sload(${pair}, ${OFF_PAR_TOLERANCE_EXP}, 1).toLe();`,
+      `  const ${p}confTol = svm.sload(${pair}, ${OFF_ORACLE_CONF_TOLERANCE_BITS}, 8).toLe();`,
+      `  const ${p}confTolExp = svm.sload(${pair}, ${OFF_CONF_TOLERANCE_EXP}, 1).toLe();`,
+      `  const ${p}mintSupply = svm.sload(${mint}, ${MINT_SUPPLY_OFFSET}, 8).toLe();`,
+      `  const ${p}feeCash = svm.sload(${feeVault}, ${TOKEN_ACCOUNT_AMOUNT_OFFSET}, 8).toLe();`,
     );
   }
   return lines;
@@ -557,12 +678,21 @@ function arithmeticLines(
   }
   return [
     `  let ${outVar} = 0;`,
-    `  if (${x} > 0 && ${p}fee < 10000 && ${p}price > ${p}conf) {`,
-    `    const ${tmp}upperN9 = (${p}price + ${p}conf) * ${scale};`,
-    `    const ${tmp}remainN6 = Math.mulDiv(${x}, 10000 - ${p}fee, 10000);`,
-    `    const ${tmp}remainN9 = ${tmp}remainN6 * 1000;`,
-    `    const ${tmp}outN9 = Math.mulDiv(${tmp}remainN9, 1000000000, ${tmp}upperN9);`,
-    `    ${outVar} = ${tmp}outN9 / 1000;`,
+    `  const ${tmp}priceN9 = ${p}price * ${scale};`,
+    `  let ${tmp}dist = 0;`,
+    `  if (${tmp}priceN9 > 1000000000) { ${tmp}dist = ${tmp}priceN9 - 1000000000; }`,
+    `  if (${tmp}priceN9 <= 1000000000) { ${tmp}dist = 1000000000 - ${tmp}priceN9; }`,
+    `  if (${x} > 0 && ${p}rfee < 10000 && ${p}rfeeExp == ${REDEEM_FEE_EXP_BYTE} && ${p}floorExp == ${RESERVE_FLOOR_EXP_BYTE} && ${p}parExp == ${PAR_TOLERANCE_EXP_BYTE} && ${p}confTolExp == ${CONF_TOLERANCE_EXP_BYTE} && ${tmp}dist <= ${p}parBits && ${p}conf * 1000000000 <= ${p}confTol * ${p}price && ${p}vault >= ${p}floor) {`,
+    `    const ${tmp}spendable = ${p}vault - ${p}floor;`,
+    `    let ${tmp}payable = ${p}vsupply;`,
+    `    if (${tmp}spendable < ${p}vsupply) { ${tmp}payable = ${tmp}spendable; }`,
+    `    if (${p}mintSupply < ${tmp}payable) { ${tmp}payable = ${p}mintSupply; }`,
+    `    let ${tmp}cap = ((${tmp}payable + 1) * 10000 - 1) / (10000 - ${p}rfee);`,
+    `    if (${tmp}cap > ${U64_MAX}) { ${tmp}cap = ${U64_MAX}; }`,
+    `    let ${tmp}feeRoom = ${U64_MAX};`,
+    `    if (${p}rfee > 0) { ${tmp}feeRoom = (${U64_MAX} - ${p}feeCash) * 10000 / ${p}rfee; }`,
+    `    if (${tmp}feeRoom < ${tmp}cap) { ${tmp}cap = ${tmp}feeRoom; }`,
+    `    if (${x} <= ${tmp}cap) { ${outVar} = Math.mulDiv(${x}, 10000 - ${p}rfee, 10000); }`,
     "  }",
   ];
 }
@@ -640,7 +770,8 @@ function referenceQuote(cfg: PoolConfig, state: AccountBytesMap, amountIn: bigin
   const live = liveStateFrom(state);
   if (c.direction === "aToB") return hyloMintOut(live, c.priceScale, amountIn);
   const cap = hyloRedeemCapacity(live, c.priceScale);
-  return hyloRedeemOut(live, c.priceScale, amountIn > cap ? cap : amountIn);
+  // Above the capacity the program refuses the redeem, so the quote is zero, not the capacity's payout.
+  return amountIn > cap ? 0n : hyloRedeemOut(live, c.priceScale, amountIn);
 }
 
 export const hylo: SvmVenueAdapter = {
