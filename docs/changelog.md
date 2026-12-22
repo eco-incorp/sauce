@@ -133,7 +133,7 @@ No language change.
   tightened plan fails. Two DLMM swaps behave the same way. `sauce tx` emits the first plan that
   passes simulation, or the first plan unchecked when it cannot simulate or none passes. Where the
   reserved plan has the same stops and fits the cap, nothing is simulated and `tx` emits the ranked
-  plan. `sauce simulate` and `sauce run` check it before sending.
+  plan. `sauce simulate` and `sauce run` always simulate the plan, `run` before it sends anything.
 
 ### The testing kit
 
