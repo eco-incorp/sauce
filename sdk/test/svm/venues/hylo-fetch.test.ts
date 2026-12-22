@@ -21,7 +21,14 @@ import type { AccountBytesMap } from "../../../src/svm/venues/types.js";
 import { fixtureBytesMap, fixtureLoader, loadFixtures } from "../fixtures.js";
 
 const FIXTURES = resolve(process.cwd(), "test/svm/fixtures/hylo-upgraded");
-const fixtures = loadFixtures(FIXTURES);
+// The hyUSD fee vault is not in the upgraded capture; it comes from the earlier hylo-live read, as
+// hylo-redeem-elf's does. The redeem caps read its amount, and no case here reaches its cap.
+const fixtures = [
+  ...loadFixtures(FIXTURES),
+  ...loadFixtures(resolve(process.cwd(), "test/svm/fixtures/hylo-live")).filter(
+    (fixture) => fixture.address === "Hh8N3Fdauxgq1jjcKdzGBR3D8cdkpLZrFEVumL1tYQLp",
+  ),
+];
 
 // Byte offsets the redeem reads (the adapter's module header), and the pyth price word.
 const PAIR_VIRTUAL_SUPPLY = 36;

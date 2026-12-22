@@ -68,7 +68,9 @@
  * (an insufficient-liquidity revert bound), and the reserve floor the vault must stay
  * at or above after a redeem (`UsdcPair` bytes 82..91, `UsdcReserveBelowMinimum`) — all
  * enforced as a CAPACITY CLAMP in the fragment (see CAPACITY below), not a prepare-time
- * self-drop, because they are amount-DEPENDENT, not pool-state-dependent.
+ * self-drop, because they are amount-DEPENDENT, not pool-state-dependent. The hyUSD mint's
+ * supply and the room the hyUSD fee vault has left for the fee are a further clamp of the same
+ * kind, held for parity with sauce-recipes and not measured as a program refusal (see CAPACITY).
  * The MINT leg has NO practical cap (`max_input_ungated` is
  * `UFix64::<N9>(u64::MAX).convert::<N6>()`, an arithmetic-safety bound only —
  * so `emitSetup` bakes an UNCAPPED sentinel for `aToB`, matching this ladder
@@ -116,6 +118,12 @@
  * zero wherever the program refuses (see hyloRedeemCapacity). The fragment computes the same
  * capacity on chain and quotes zero for any input above it, so a route never selects a redeem the
  * program would revert; the swap's own amount is the caller's, and the quote gates it.
+ *
+ * The SDK also bounds `payable` by the hyUSD mint's supply, and bounds the capacity by the room
+ * the hyUSD fee vault has for the fee: `(U64 - feeVaultBalance) * D / fee`, the largest input whose
+ * fee still fits the vault. These are sauce-recipes' two redeem caps, held for parity; the program
+ * is not measured to refuse at either, and a zero redeem fee never caps by the fee vault. As in
+ * sauce-recipes, the capacity is at most U64, the largest amount an instruction carries.
  *
  * PDA DERIVATION (all fixed, no RPC needed to compute — only to READ their
  * data): `hylo` = PDA(["hylo"]); `usdc_pair` = PDA(["usdc_pair"]);
@@ -249,10 +257,13 @@ const OFF_PYTH_PUBLISH_TIME = 93; // i64
 
 // ---- SPL token account (collateral vault) ----
 const TOKEN_ACCOUNT_AMOUNT_OFFSET = 64; // u64, no discriminator prefix (native SPL layout)
+/** The SPL mint's supply (hyUSD): a u64 after the 36-byte mint-authority COption. */
+const MINT_SUPPLY_OFFSET = 36;
 
 const N4_ONE = 10_000n;
 const N9_ONE = 1_000_000_000n;
 const N6_TO_N9 = 1_000n;
+const U64_MAX = (1n << 64n) - 1n;
 /** floor(a*b/c), 0 on a non-positive denominator (mirrors the engine's Math.mulDiv/DIV rule). */
 function mulDivFloor(a: bigint, b: bigint, c: bigint): bigint {
   return c <= 0n ? 0n : (a * b) / c;
@@ -453,15 +464,24 @@ export interface HyloLiveState extends HyloMintState {
   parToleranceExpByte: number;
   confToleranceBits: bigint; // N9, the oracle's confidence tolerance (conf * 1e9 <= tolerance * price)
   confToleranceExpByte: number;
+  /** The hyUSD mint's total supply, N6 — the redeem's clamp on what it may pay out. */
+  stablecoinMintSupply: bigint;
+  /** The hyUSD fee vault's balance, N6 — the room left for the redeem fee (see hyloRedeemCapacity). */
+  stablecoinFeeVaultBalance: bigint;
 }
 
 export function liveStateFrom(state: AccountBytesMap): HyloLiveState {
   const pair = state[USDC_PAIR_ACCOUNT];
   const pyth = state[USDC_USD_PYTH_FEED];
   const vault = state[USDC_COLLATERAL_VAULT];
+  const mint = state[HYUSD_MINT];
+  const feeVault = state[STABLECOIN_FEE_VAULT];
   if (pair === undefined) throw new Error(`${SLUG} reference is missing ${USDC_PAIR_ACCOUNT}`);
   if (pyth === undefined) throw new Error(`${SLUG} reference is missing ${USDC_USD_PYTH_FEED}`);
   if (vault === undefined) throw new Error(`${SLUG} reference is missing ${USDC_COLLATERAL_VAULT}`);
+  if (mint === undefined) throw new Error(`${SLUG} reference is missing ${HYUSD_MINT}`);
+  if (feeVault === undefined)
+    throw new Error(`${SLUG} reference is missing ${STABLECOIN_FEE_VAULT}`);
   return {
     feeBits: readUintLE(pair, OFF_SWAP_FEE_BITS, 8),
     vsupply: readUintLE(pair, OFF_VIRTUAL_STABLECOIN_SUPPLY_BITS, 8),
@@ -476,6 +496,8 @@ export function liveStateFrom(state: AccountBytesMap): HyloLiveState {
     parToleranceExpByte: Number(readUintLE(pair, OFF_PAR_TOLERANCE_EXP, 1)),
     confToleranceBits: readUintLE(pair, OFF_ORACLE_CONF_TOLERANCE_BITS, 8),
     confToleranceExpByte: Number(readUintLE(pair, OFF_CONF_TOLERANCE_EXP, 1)),
+    stablecoinMintSupply: readUintLE(mint, MINT_SUPPLY_OFFSET, 8),
+    stablecoinFeeVaultBalance: readUintLE(feeVault, TOKEN_ACCOUNT_AMOUNT_OFFSET, 8),
   };
 }
 
@@ -497,7 +519,9 @@ export function hyloMintOut(live: HyloMintState, priceScale: bigint, x: bigint):
  * zero when it refuses every redeem — a redeem fee whose exponent is not -4, a reserve floor or par
  * tolerance whose exponent is not -6 or -9, or a price outside the par band. Otherwise the redeem pays
  * its remainder out at par, so the remainder must stay within the virtual supply and within what the
- * vault pays above its reserve floor.
+ * vault pays above its reserve floor, and within the hyUSD mint's supply; and the fee the input pays
+ * must fit the room the hyUSD fee vault has left (sauce-recipes' second cap). The capacity is at
+ * most U64, as sauce-recipes' is.
  */
 export function hyloRedeemCapacity(live: HyloLiveState, priceScale: bigint): bigint {
   const {
@@ -513,6 +537,8 @@ export function hyloRedeemCapacity(live: HyloLiveState, priceScale: bigint): big
     confRaw,
     vsupply,
     vaultBalance,
+    stablecoinMintSupply,
+    stablecoinFeeVaultBalance,
   } = live;
   if (redeemFeeBits >= N4_ONE) return 0n;
   if (redeemFeeExpByte !== REDEEM_FEE_EXP_BYTE) return 0n;
@@ -527,8 +553,18 @@ export function hyloRedeemCapacity(live: HyloLiveState, priceScale: bigint): big
   // The program refuses below the floor even a redeem that pays nothing (measured: vault 1, input 1).
   if (vaultBalance < reserveFloorBits) return 0n;
   const spendable = vaultBalance - reserveFloorBits;
-  const payable = spendable < vsupply ? spendable : vsupply;
-  return maxInForRemainingCap(payable, redeemFeeBits);
+  let payable = spendable < vsupply ? spendable : vsupply;
+  if (stablecoinMintSupply < payable) payable = stablecoinMintSupply;
+  let capacity = maxInForRemainingCap(payable, redeemFeeBits);
+  // sauce-recipes' outer bound: an instruction amount is a u64, so no larger input is quoted.
+  if (capacity > U64_MAX) capacity = U64_MAX;
+  // sauce-recipes' second cap: the fee an input pays must fit the hyUSD fee vault. A zero fee pays
+  // nothing into it, so it never caps.
+  if (redeemFeeBits > 0n) {
+    const feeRoom = ((U64_MAX - stablecoinFeeVaultBalance) * N4_ONE) / redeemFeeBits;
+    if (feeRoom < capacity) capacity = feeRoom;
+  }
+  return capacity;
 }
 
 /**
@@ -555,10 +591,16 @@ function quoteAccounts(_cfg: PoolConfig): VenueAccount[] {
   // ON-CHAIN fragment never reads it (see emitSetup) — depthReserves/continuousFees (the
   // off-chain relative-depth ranking, not the compiled bytecode) read it for BOTH directions, and
   // omitting it here for aToB would leave `state` missing the account those need at prepare time.
+  // The hyUSD mint and fee vault are attached the same way, in both directions: the redeem's caps
+  // read them (see hyloRedeemCapacity), and referenceQuote reads the live state for both directions,
+  // so a state without them would throw there. A cook that also swaps shares these slots, since
+  // swapAccounts names the same refs.
   return [
     { ref: `${SLUG}:pair`, address: USDC_PAIR_ACCOUNT },
     { ref: `${SLUG}:pyth`, address: USDC_USD_PYTH_FEED },
     { ref: `${SLUG}:vault`, address: USDC_COLLATERAL_VAULT },
+    { ref: `${SLUG}:stablecoinMint`, address: HYUSD_MINT },
+    { ref: `${SLUG}:stablecoinFeeVault`, address: STABLECOIN_FEE_VAULT },
   ];
 }
 
@@ -581,8 +623,9 @@ function emitQuote(cfg: PoolConfig, i: number, amountIn: bigint): string {
 function readLines(c: HyloPoolConfig, p: string): string[] {
   // Account model (RS/svm target): reads go through main()'s ordered `acc<k>`
   // params (k = the ref's index in quoteAccounts) — [pair=acc0, pyth=acc1,
-  // vault=acc2] — not `accountUint("<ref>", …)`. `accountUint` lowered to
-  // CAST_LE, so `.toLe()` is the exact endianness match.
+  // vault=acc2, stablecoin mint=acc3, stablecoin fee vault=acc4] — not
+  // `accountUint("<ref>", …)`. `accountUint` lowered to CAST_LE, so `.toLe()` is the exact
+  // endianness match.
   const pair = "acc0";
   const pyth = "acc1";
   const lines = [
@@ -592,6 +635,8 @@ function readLines(c: HyloPoolConfig, p: string): string[] {
   ];
   if (c.direction === "bToA") {
     const vault = "acc2";
+    const mint = "acc3";
+    const feeVault = "acc4";
     lines.push(
       `  const ${p}vsupply = svm.sload(${pair}, ${OFF_VIRTUAL_STABLECOIN_SUPPLY_BITS}, 8).toLe();`,
       `  const ${p}vault = svm.sload(${vault}, ${TOKEN_ACCOUNT_AMOUNT_OFFSET}, 8).toLe();`,
@@ -603,6 +648,8 @@ function readLines(c: HyloPoolConfig, p: string): string[] {
       `  const ${p}parExp = svm.sload(${pair}, ${OFF_PAR_TOLERANCE_EXP}, 1).toLe();`,
       `  const ${p}confTol = svm.sload(${pair}, ${OFF_ORACLE_CONF_TOLERANCE_BITS}, 8).toLe();`,
       `  const ${p}confTolExp = svm.sload(${pair}, ${OFF_CONF_TOLERANCE_EXP}, 1).toLe();`,
+      `  const ${p}mintSupply = svm.sload(${mint}, ${MINT_SUPPLY_OFFSET}, 8).toLe();`,
+      `  const ${p}feeCash = svm.sload(${feeVault}, ${TOKEN_ACCOUNT_AMOUNT_OFFSET}, 8).toLe();`,
     );
   }
   return lines;
@@ -639,7 +686,12 @@ function arithmeticLines(
     `    const ${tmp}spendable = ${p}vault - ${p}floor;`,
     `    let ${tmp}payable = ${p}vsupply;`,
     `    if (${tmp}spendable < ${p}vsupply) { ${tmp}payable = ${tmp}spendable; }`,
-    `    const ${tmp}cap = ((${tmp}payable + 1) * 10000 - 1) / (10000 - ${p}rfee);`,
+    `    if (${p}mintSupply < ${tmp}payable) { ${tmp}payable = ${p}mintSupply; }`,
+    `    let ${tmp}cap = ((${tmp}payable + 1) * 10000 - 1) / (10000 - ${p}rfee);`,
+    `    if (${tmp}cap > ${U64_MAX}) { ${tmp}cap = ${U64_MAX}; }`,
+    `    let ${tmp}feeRoom = ${U64_MAX};`,
+    `    if (${p}rfee > 0) { ${tmp}feeRoom = (${U64_MAX} - ${p}feeCash) * 10000 / ${p}rfee; }`,
+    `    if (${tmp}feeRoom < ${tmp}cap) { ${tmp}cap = ${tmp}feeRoom; }`,
     `    if (${x} <= ${tmp}cap) { ${outVar} = Math.mulDiv(${x}, 10000 - ${p}rfee, 10000); }`,
     "  }",
   ];
