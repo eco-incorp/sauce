@@ -867,6 +867,13 @@ export interface SvmProgramStops {
    */
   readonly dlmmUnreserved: number;
   /**
+   * The units the cook costs with every swap skipped: its own work, the unheld venues, each site's
+   * skip and the reserved Meteora DLMM ceilings. That is what a plan with no budget left runs at, so
+   * the reserved plan's stops cost this. `fixed` is the reservation, which adds the trading sites the
+   * plan would run. 0 for a plan with no stops.
+   */
+  readonly floor: number;
+  /**
    * A swap whose runs cannot be budgeted: its pool, and its written loop count (null when
    * unknown). If even the cheapest reservation overflows, `least` names that case and the
    * label names the largest contributor. No swap is held and `stops` is empty.
@@ -909,7 +916,8 @@ const feeOf = (layout: SvmStopLayout, pool: Uint8Array, config: Uint8Array | und
  * limit a swap takes from one. `fixed` is the cook's own units where a simulation measured them;
  * `scale` shrinks what the venues are given, for a cook that ran out of units anyway. A swap in a
  * loop is charged for each time the loop runs it (`stoppableRuns`); where a loop does not write its
- * count out, or writes one that swap's runs alone cannot pay for, none is held (`unbounded`).
+ * count out, or writes one that swap's runs alone cannot pay for, none is held (`unbounded`), except
+ * in the reserved plan beside a DLMM ceiling, where the loop is pinned to its skip instead.
  * A Meteora DLMM swap's ceiling is reserved only by the reserved plan (`ranked` false): the first
  * plan budgets without it, and reports its runs as `dlmmUnreserved`. Undefined for a program with no
  * stops.
@@ -958,6 +966,7 @@ export async function svmProgramStops(
       fixed: { units: fixed ?? 0, measured: fixed !== undefined },
       headroom: 0,
       dlmmUnreserved: 0,
+      floor: 0,
       unbounded: {
         label: labelOf(pool, (part(pool, token, "pool") ?? "") as Address),
         runs: value.runs,
@@ -1078,13 +1087,18 @@ export async function svmProgramStops(
   if (fixed === undefined && ranked && least > SVM_COOK_UNITS) {
     return unbounded(most.value, true);
   }
-  // Even with every other site pinned, this loop's count cannot fit. It must exit early.
-  const unpaid = sites.findIndex(
-    (site) =>
-      site.runs > 1 &&
-      !pinned?.has(site.name) &&
-      least - skipCost(site) + site.runs * svmSwapRouterUnits(poolOf(site)) > SVM_COOK_UNITS,
-  );
+  // Even with every other site pinned, this loop's count cannot fit. It must exit early. Beside a
+  // reserved DLMM ceiling no site trades (the reservation leaves no budget), so each counted loop is
+  // pinned to its skip, which `least` already holds, and none is unbounded.
+  const unpaid =
+    reserveDlmm && unheldDlmm.length > 0
+      ? -1
+      : sites.findIndex(
+          (site) =>
+            site.runs > 1 &&
+            !pinned?.has(site.name) &&
+            least - skipCost(site) + site.runs * svmSwapRouterUnits(poolOf(site)) > SVM_COOK_UNITS,
+        );
   if (unpaid !== -1) return unbounded(values[unpaid]!);
 
   const plan = allocate(sites, { fixed, scale, pinned, unheld, unheldDlmm }, ranked);
@@ -1134,6 +1148,7 @@ export async function svmProgramStops(
     fixed: { units: plan.units, measured: fixed !== undefined },
     headroom,
     dlmmUnreserved,
+    floor: least,
   };
 }
 
@@ -1147,4 +1162,14 @@ export function svmStopValues(
 ): bigint[] {
   const of = new Map((stops?.stops ?? []).map((stop) => [stop.name, stop.stop]));
   return (program.derivedValues ?? []).map((value) => of.get(value.derive) ?? 0n);
+}
+
+/**
+ * Whether a reserved plan's floor fits one cook. A plan whose stops are the reserved plan's own
+ * (none differs) is sent ranked where it does: the floor includes the DLMM ceilings the first plan
+ * leaves out, so a plan within the cap by it fits. Over it, nothing simulates the plan, so it is
+ * unchecked.
+ */
+export function reservedFits(reserved: SvmProgramStops): boolean {
+  return reserved.floor <= SVM_COOK_UNITS;
 }

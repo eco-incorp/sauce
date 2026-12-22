@@ -109,11 +109,12 @@ let copyReads:
   | undefined;
 // Runs once after a fork opens: a test makes the simulator unavailable from its first simulation on.
 let afterFork: (() => void) | undefined;
-// The next simulations report a cook that ran out of compute units. A cook here uses about 300,000
-// of the 1,400,000 its transaction asks for, so none runs out on its own: the run-out is injected
-// as the program's own "exceeded CUs meter" log, and every simulation after the injected ones runs
-// in LiteSVM for real, the reserved plan and the send included.
-let injectedRunOuts = 0;
+// The next simulations, in order: "units" reports a cook that ran out of compute units, "failed" one
+// that reverted for another reason. A cook here uses about 300,000 of the 1,400,000 its transaction
+// asks for, so none runs out on its own: each is injected as the program's own log, and every
+// simulation after the injected ones runs in LiteSVM for real, the reserved plan and the send
+// included.
+let injected: Array<"units" | "failed"> = [];
 jest.unstable_mockModule("../src/cli/svm-fork.js", () => ({
   ...realFork,
   openFork: async (...args: Parameters<typeof realFork.openFork>) => {
@@ -129,8 +130,21 @@ jest.unstable_mockModule("../src/cli/svm-fork.js", () => ({
     const wrapped: typeof fork = {
       ...fork,
       simulate: (transaction, watched) => {
-        if (injectedRunOuts === 0) return fork.simulate(transaction, watched);
-        injectedRunOuts--;
+        const next = injected.shift();
+        if (next === undefined) return fork.simulate(transaction, watched);
+        if (next === "failed") {
+          return {
+            ok: false,
+            err: { InstructionError: [0, { Custom: 1 }] },
+            logs: [
+              `Program ${ENGINE} invoke [1]`,
+              `Program ${ENGINE} failed: custom program error: 0x1`,
+            ],
+            units: 300_000n,
+            returnData: new Uint8Array(),
+            after: watched.map((key) => fork.account(key)),
+          };
+        }
         return {
           ok: false,
           err: { InstructionError: [0, "ProgramFailedToComplete"] },
@@ -303,7 +317,7 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
 
   // A test may move the bank's clock past a pool's dump: each one starts from the suite's own.
   afterEach(() => {
-    injectedRunOuts = 0;
+    injected = [];
     const clock = harness.svm.getClock();
     clock.unixTimestamp = BigInt(manifest.unixTimestamp) + 60n;
     harness.svm.setClock(clock);
@@ -900,9 +914,9 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
   it("simulate's reserved plan trades the DLMM swap and skips Orca once the first plans run out", async () => {
     const { file, args } = await runOutCook();
     // The first plan and both tightened plans run out; the reserved plan runs for real.
-    injectedRunOuts = 3;
+    injected = ["units", "units", "units"];
     const simulated = json(await simulate(file, ...args));
-    expect(injectedRunOuts).toBe(0);
+    expect(injected).toEqual([]);
     expect(simulated).toMatchObject({ ok: true, computeAllocation: "reserved" });
     expect(simulated.computeStops).toEqual([expect.objectContaining({ skipped: true })]);
   }, 300_000);
@@ -910,9 +924,9 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
   it("run sends the reserved plan once the first plans run out: only the DLMM leg pays", async () => {
     const { file, amount, args } = await runOutCook();
     const before = tokenAmount(harness, potUsdc);
-    injectedRunOuts = 3;
+    injected = ["units", "units", "units"];
     const sent = json(await run(file, ...args));
-    expect(injectedRunOuts).toBe(0);
+    expect(injected).toEqual([]);
     expect(sent).toMatchObject({ cook: { status: "success" }, computeAllocation: "reserved" });
     expect(sent.computeStops).toEqual([expect.objectContaining({ skipped: true })]);
     // A trading Orca leg would have taken its `amount` from the Pot too.
@@ -921,24 +935,85 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
 
   it("tx plans the same reserved plan as run once the first plans run out", async () => {
     const { file, args } = await runOutCook();
-    injectedRunOuts = 3;
+    injected = ["units", "units", "units"];
     const tx = json(await txOf(file, args));
-    expect(injectedRunOuts).toBe(0);
+    expect(injected).toEqual([]);
     expect(tx).toMatchObject({ computeAllocation: "reserved" });
     expect(tx.computeStops).toEqual([expect.objectContaining({ skipped: true })]);
   }, 300_000);
 
-  it("tx says unchecked, with the DLMM warning, when the reserved plan runs out too", async () => {
+  it("tx says unchecked, with a reason of its own, when every plan runs out of compute units", async () => {
     const { file, args } = await runOutCook();
-    injectedRunOuts = 4;
+    injected = ["units", "units", "units", "units"];
     const tx = json(await txOf(file, args));
-    expect(injectedRunOuts).toBe(0);
+    expect(injected).toEqual([]);
     expect(tx).toMatchObject({ computeAllocation: "unchecked" });
-    expect(tx.computeAllocationReason).toContain("the cook reverts in simulation with either plan");
-    expect(tx.computeAllocationReason).toContain(
-      "A Meteora DLMM swap's units are not reserved in this plan",
+    // Simulated, so no note asks for a simulation: the cook was simulated with every plan.
+    expect(tx.computeAllocationReason).toBe(
+      "the cook runs out of compute units in simulation with every plan, so it would fail if sent: " +
+        "offer fewer pools or a tighter priceLimit",
     );
-    expect(tx.computeAllocationReason).toContain("simulate the cook before sending it");
+  }, 300_000);
+
+  it("simulate's reserved plan runs when a tightened plan fails for another reason too", async () => {
+    const { file, args } = await runOutCook();
+    // The first plan runs out and the 60% plan reverts for another reason: the reserved plan is next.
+    injected = ["units", "failed"];
+    const simulated = json(await simulate(file, ...args));
+    expect(injected).toEqual([]);
+    expect(simulated).toMatchObject({ ok: true, computeAllocation: "reserved" });
+    expect(simulated.computeStops).toEqual([expect.objectContaining({ skipped: true })]);
+  }, 300_000);
+
+  it("run sends the reserved plan when a tightened plan fails for another reason too", async () => {
+    const { file, amount, args } = await runOutCook();
+    const before = tokenAmount(harness, potUsdc);
+    injected = ["units", "failed"];
+    const sent = json(await run(file, ...args));
+    expect(injected).toEqual([]);
+    expect(sent).toMatchObject({ cook: { status: "success" }, computeAllocation: "reserved" });
+    expect(tokenAmount(harness, potUsdc)).toBe(before - amount);
+  }, 300_000);
+
+  it("tx plans the reserved plan when a tightened plan fails for another reason too", async () => {
+    const { file, args } = await runOutCook();
+    injected = ["units", "failed"];
+    const tx = json(await txOf(file, args));
+    expect(injected).toEqual([]);
+    expect(tx).toMatchObject({ computeAllocation: "reserved" });
+    expect(tx.computeStops).toEqual([expect.objectContaining({ skipped: true })]);
+  }, 300_000);
+
+  it("holds the plans a simulate tries after the first to one account snapshot", async () => {
+    const { file, args } = await runOutCook();
+    copyReads = [];
+    try {
+      // Plan one runs out, then the 60% and 30% plans run out and the reserved plan runs for real.
+      injected = ["units", "units", "units"];
+      json(await simulate(file, ...args));
+      expect(injected).toEqual([]);
+      // Plan one simulates without a snapshot of its own; the three after it share one.
+      const shared = copyReads!.slice(1).map((copy) => copy.snapshot);
+      expect(shared).toHaveLength(3);
+      expect(shared[0]).toBeDefined();
+      expect(shared.every((snapshot) => snapshot === shared[0])).toBe(true);
+    } finally {
+      copyReads = undefined;
+    }
+  }, 300_000);
+
+  it("simulate refuses a cook that runs out with every plan, naming the shares tried and the reserved plan", async () => {
+    const { file, args } = await runOutCook();
+    injected = ["units", "units", "units", "units"];
+    const refused = await simulate(file, ...args);
+    expect(injected).toEqual([]);
+    expect(refused.code).toBe(1);
+    const out = JSON.parse(refused.stdout) as Record<string, unknown>;
+    expect(out.computeRefused).toBe(
+      "The cook runs out of compute units with every plan: the stops worked out at 60% and then 30% " +
+        "of the venues' budget (the last, 283,500 units), and the reserved plan. Offer fewer pools, " +
+        "or a tighter priceLimit, and simulate again",
+    );
   }, 300_000);
 
   it("refuses a pool no price-limit venue owns before the cook, and another venue's on chain", async () => {

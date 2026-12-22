@@ -19,6 +19,7 @@ import {
   SVM_SWAP_PINNED,
   SVM_SWAP_SKIPPED,
   SVM_SWAP_UNHELD,
+  reservedFits,
   SVM_SWAP_UNHELD_DLMM,
   svmAllocateStops,
   svmComputeStops,
@@ -220,6 +221,7 @@ describe("the cook's builder's model of a swap at a price", () => {
             fixed: { units: 0, measured: false },
             headroom: 0,
             dlmmUnreserved: 0,
+            floor: 0,
           },
           { kind: "ranked" },
         ).computeStops,
@@ -424,13 +426,18 @@ describe("compute allocation", () => {
     }
     return accounts;
   };
-  const programStops = async (body: string, scale?: number, ranked = true) => {
+  const programStops = async (
+    body: string,
+    scale?: number,
+    ranked = true,
+    limits: Readonly<Record<string, bigint>> = { cremaLimit, orcaLimit },
+  ) => {
     const p = compile(body);
     return svmProgramStops(
       p,
       chain,
       await accountsOf(p),
-      { cremaLimit, orcaLimit },
+      limits,
       load,
       undefined,
       scale,
@@ -675,6 +682,65 @@ describe("compute allocation", () => {
     expect(two.unbounded).toBeUndefined();
     expect(two.stops[0]).toMatchObject({ skipped: true, stop: svmSkipStop(false) });
     expect(two.budget).toBe(0);
+  });
+
+  it("pins a two-run loop of Orca swaps in the reserved plan beside a DLMM ceiling, not unbounded", async () => {
+    // Every site beside the ceiling skips in the reserved plan: 200,000 + 1,033,000 + 2 x 15,000.
+    const reserved = (await programStops(
+      loop(orcaSwap, 2) + repeats(dlmmSwap, 1),
+      undefined,
+      false,
+    ))!;
+    expect(reserved.unbounded).toBeUndefined();
+    expect(reserved.floor).toBe(SVM_COOK_FIXED + SVM_SWAP_UNHELD_DLMM + 2 * SVM_SWAP_PINNED);
+    expect(reserved.stops).toMatchObject([{ skipped: true, stop: svmSkipStop(false) }]);
+    expect(reserved.dlmmUnreserved).toBe(0);
+  });
+
+  it("keeps a counted loop unbounded in the reserved plan when no DLMM ceiling is reserved", async () => {
+    const reserved = (await programStops(loop(cremaSwap, 4), undefined, false))!;
+    expect(reserved.unbounded).toMatchObject({ runs: 4 });
+  });
+
+  it("reserves a DLMM ceiling beside an idle Orca pool, and its floor fits the cap", async () => {
+    // The Orca pool is past its limit, so it is idle, and only the ceiling and the skip cost.
+    const idle = { cremaLimit, orcaLimit: allIn(orca, false) / 2n };
+    const reserved = (await programStops(
+      repeats(orcaSwap, 1) + repeats(dlmmSwap, 1),
+      undefined,
+      false,
+      idle,
+    ))!;
+    expect(reserved.stops).toMatchObject([{ idle: true }]);
+    expect(reserved.fixed.units).toBe(SVM_COOK_FIXED + SVM_SWAP_UNHELD_DLMM + SVM_SWAP_PINNED);
+    expect(reserved.floor).toBe(reserved.fixed.units);
+    expect(reservedFits(reserved)).toBe(true);
+  });
+
+  it("fits the reserved plan by its floor where a trading Orca swap's reservation is over the cap", async () => {
+    // The plan skips its Orca swap: 200,000 + 1,033,000 + 15,000 fits. Its reservation adds the
+    // swap's 240,000, which is over the cap, but that reservation is never spent.
+    const reserved = (await programStops(
+      repeats(orcaSwap, 1) + repeats(dlmmSwap, 1),
+      undefined,
+      false,
+    ))!;
+    expect(reserved.stops).toMatchObject([{ skipped: true, stop: svmSkipStop(false) }]);
+    expect(reserved.floor).toBe(SVM_COOK_FIXED + SVM_SWAP_UNHELD_DLMM + SVM_SWAP_PINNED);
+    expect(reserved.fixed.units).toBeGreaterThan(SVM_COOK_UNITS);
+    expect(reservedFits(reserved)).toBe(true);
+  });
+
+  it("finds the reserved floor over the cap beside eight Phoenix runs and a DLMM swap", async () => {
+    const reserved = (await programStops(
+      repeats(orcaSwap, 1) + loop(phoenixSwap, 8) + repeats(dlmmSwap, 1),
+      undefined,
+      false,
+    ))!;
+    expect(reserved.floor).toBe(
+      SVM_COOK_FIXED + SVM_SWAP_UNHELD_DLMM + 8 * SVM_SWAP_UNHELD + SVM_SWAP_PINNED,
+    );
+    expect(reservedFits(reserved)).toBe(false);
   });
 
   it("keeps Phoenix's units reserved in every plan, where a DLMM swap's are not", async () => {

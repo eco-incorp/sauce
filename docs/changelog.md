@@ -128,10 +128,11 @@ No language change.
 - **Fixed (Solana): a Meteora DLMM swap no longer skips the cook's other swaps by estimate.** A
   cook with a DLMM swap budgets its other swaps without that swap's worst-case ceiling, so a
   concentrated-liquidity swap beside one trades, to its stop where its whole walk would not fit.
-  Only if the cook runs out of compute units do the swaps tighten, and only if that still runs out
-  does the reserved plan, which reserves the DLMM swap's ceiling, skip them. Two DLMM swaps behave the
-  same way. `sauce tx` emits the first plan, and says the plan was not checked when it cannot
-  simulate it; `sauce simulate` and `sauce run` check it before sending.
+  Only if the cook runs out of compute units do the swaps tighten, and the reserved plan, which
+  reserves the DLMM swap's ceiling and skips the swaps the ceiling crowds out, is tried once a
+  tightened plan fails. Two DLMM swaps behave the same way. `sauce tx` emits the first plan that
+  passes simulation, or the first plan unchecked when it cannot simulate or none passes;
+  `sauce simulate` and `sauce run` check it before sending.
 
 ### The testing kit
 
@@ -144,7 +145,8 @@ No language change.
 - **Changed (`@eco-incorp/sauce/svm`):** `SvmProgramStops` gains `dlmmUnreserved`, the Meteora DLMM
   swaps whose units the first plan leaves out of its budget. `svmProgramStops` leaves the DLMM
   ceiling out of that first plan, so a concentrated-liquidity swap beside a DLMM swap is budgeted
-  rather than skipped; the reserved plan still reserves it.
+  rather than skipped; the reserved plan still reserves it. It also gains `floor`, the units the cook
+  costs with every swap skipped, and `reservedFits`, which says whether that floor fits one cook.
 
 ## SDK 1.3.0 — 2026-12-22
 
