@@ -630,6 +630,20 @@ export function failureOf(
   chain: Pick<CookChain, "engine" | "kitchen">,
   labels: ReadonlyMap<Address, string>,
 ): { reason: string | undefined; data: Hex | undefined } {
+  const found = failureDetail(sent, chain, labels);
+  // A cook that runs out of compute units fails as an opaque `ProgramFailedToComplete`: its logs
+  // say which, and the reason names it. The kit runs no retry, unlike `sauce run`.
+  if (!sent.logs.some((line) => OUT_OF_UNITS.test(line))) return found;
+  return { ...found, reason: `ran out of compute units (${found.reason ?? "no reason logged"})` };
+}
+
+const OUT_OF_UNITS = /exceeded CUs meter|Computational budget exceeded/;
+
+function failureDetail(
+  sent: Sent,
+  chain: Pick<CookChain, "engine" | "kitchen">,
+  labels: ReadonlyMap<Address, string>,
+): { reason: string | undefined; data: Hex | undefined } {
   const detail = (sent.err as { InstructionError?: [number, unknown] } | null)?.InstructionError;
   const custom = (detail?.[1] as { Custom?: unknown } | undefined)?.Custom;
   const program = failedProgram(sent.logs);

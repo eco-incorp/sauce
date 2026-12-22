@@ -124,6 +124,39 @@ Same compiler and engines as 1.3.0.
 - **Removed** (EVM): Ronin (chain id 2020), shut down on 2026-12-21, and with it the `Ronin`
   chain name. A program can no longer be compiled for it.
 
+### The `sauce` command and the MCP server
+
+- **Fixed (Solana): a Meteora DLMM swap no longer skips the cook's other swaps by estimate.** A
+  cook with a DLMM swap budgets its other swaps without that swap's worst-case ceiling, so a
+  concentrated-liquidity swap beside one trades, to its stop where its whole walk would not fit.
+  Only if the cook runs out of compute units do the swaps tighten, and the reserved plan, which
+  reserves the DLMM swap's ceiling and skips the swaps the ceiling crowds out, is tried once a
+  tightened plan fails. Two DLMM swaps behave the same way. `sauce tx` emits the first plan that
+  passes simulation, or the first plan unchecked when it cannot simulate or none passes. Where the
+  reserved plan has the same stops and fits the cap, nothing is simulated and `tx` emits the ranked
+  plan. `sauce simulate` always simulates the plan, and `sauce run` always simulates the cook before
+  it sends it.
+
+- **Fixed (Solana): `sauce run` stops before it sets anything up when a cook runs out of compute
+  units in simulation and then reverts for another reason with less to spend.** It went on to the
+  setup before, and the cook was refused only afterwards. If an account the cook needs is still to
+  be created, `run` goes on as before: it creates the account, simulates the cook, and sends it
+  only if that passes.
+
+### The testing kit
+
+- **Changed (Solana): in the testing kit, a cook with a Meteora DLMM swap budgets its other swaps
+  too, and can run out of compute units.** The kit does not retry with less, unlike `sauce run`;
+  such a cook fails with a reason that says it ran out of compute units.
+
+### SDK
+
+- **Changed (`@eco-incorp/sauce/svm`):** `SvmProgramStops` gains `dlmmUnreserved`, the Meteora DLMM
+  swaps whose units the first plan leaves out of its budget. `svmProgramStops` leaves the DLMM
+  ceiling out of that first plan, so a concentrated-liquidity swap beside a DLMM swap is budgeted
+  rather than skipped; the reserved plan still reserves it. It also gains `floor`, the units the cook
+  costs with every swap skipped.
+
 **Also breaking:** the package root no longer exports `Ronin`, and the `sauce` command and the MCP
 server no longer accept `ronin` or `2020` as a chain.
 
