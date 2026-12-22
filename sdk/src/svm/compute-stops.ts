@@ -1163,13 +1163,3 @@ export function svmStopValues(
   const of = new Map((stops?.stops ?? []).map((stop) => [stop.name, stop.stop]));
   return (program.derivedValues ?? []).map((value) => of.get(value.derive) ?? 0n);
 }
-
-/**
- * Whether a reserved plan's floor fits one cook. A plan whose stops are the reserved plan's own
- * (none differs) is sent ranked where it does: the floor includes the DLMM ceilings the first plan
- * leaves out, so a plan within the cap by it fits. Over it, nothing simulates the plan, so it is
- * unchecked.
- */
-export function reservedFits(reserved: SvmProgramStops): boolean {
-  return reserved.floor <= SVM_COOK_UNITS;
-}

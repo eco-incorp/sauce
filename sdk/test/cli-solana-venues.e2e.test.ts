@@ -945,7 +945,8 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
   it("tx says unchecked, with a reason of its own, when every plan runs out of compute units", async () => {
     const { file, args } = await runOutCook();
     injected = ["units", "units", "units", "units"];
-    const tx = json(await txOf(file, args));
+    const sent = await txOf(file, args);
+    const tx = json(sent);
     expect(injected).toEqual([]);
     expect(tx).toMatchObject({ computeAllocation: "unchecked" });
     // Simulated, so no note asks for a simulation: the cook was simulated with every plan.
@@ -953,6 +954,11 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
       "the cook runs out of compute units in simulation with every plan, so it would fail if sent: " +
         "offer fewer pools or a tighter priceLimit",
     );
+    expect(sent.stderr).toContain(
+      "compute stops: no plan passed in simulation: the cook runs out of compute units in " +
+        "simulation with every plan",
+    );
+    expect(sent.stderr).not.toContain("simulate the cook before sending it");
   }, 300_000);
 
   it("simulate's reserved plan runs when a tightened plan fails for another reason too", async () => {
@@ -982,6 +988,38 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
     expect(injected).toEqual([]);
     expect(tx).toMatchObject({ computeAllocation: "reserved" });
     expect(tx.computeStops).toEqual([expect.objectContaining({ skipped: true })]);
+  }, 300_000);
+
+  it("simulate says no plan passed when the reserved plan reverts too, after the first plans run out", async () => {
+    const { file, args } = await runOutCook();
+    // The first plan and both tightened plans run out; the reserved plan reverts for another reason.
+    injected = ["units", "units", "units", "failed"];
+    const simulated = await simulate(file, ...args);
+    expect(injected).toEqual([]);
+    expect(simulated.code).toBe(1);
+    expect(JSON.parse(simulated.stdout)).toMatchObject({
+      reverted: true,
+      computeAllocation: "unchecked",
+      computeAllocationReason:
+        "the cook reverts in simulation with either plan, for example a Pot not funded yet",
+    });
+    expect(simulated.stderr).toContain(
+      "compute stops: no plan passed in simulation: the cook reverts in simulation with either plan",
+    );
+  }, 300_000);
+
+  it("run sends nothing when the reserved plan reverts too, after the first plans run out", async () => {
+    const { file, args } = await runOutCook();
+    const before = tokenAmount(harness, potUsdc);
+    injected = ["units", "units", "units", "failed"];
+    const sent = await run(file, ...args);
+    expect(injected).toEqual([]);
+    expect(sent.code).toBe(1);
+    expect(sent.stderr).toContain(
+      "compute stops: no plan passed in simulation: the cook reverts in simulation with either plan",
+    );
+    // A cook sent from the reserved plan would have paid its input from the Pot.
+    expect(tokenAmount(harness, potUsdc)).toBe(before);
   }, 300_000);
 
   it("holds the plans a simulate tries after the first to one account snapshot", async () => {

@@ -90,7 +90,6 @@ import {
 import { coalescingOwnedAccountLoader, kitBatchAccountLoader } from "../svm/loader.js";
 import {
   SVM_COOK_UNITS,
-  reservedFits,
   svmProgramStops,
   svmStopValues,
   type SvmPoolStop,
@@ -175,6 +174,7 @@ import { secret } from "./signer.js";
 import { previewRefusal, requireSupported } from "./support.js";
 import {
   allocationLine,
+  reservedFits,
   svmCookFixedUnits,
   svmRanOutOfUnits,
   svmStopLines,
@@ -2568,6 +2568,13 @@ const EITHER_PLAN =
 const EVERY_PLAN_OUT =
   "the cook runs out of compute units in simulation with every plan, so it would fail if sent: offer fewer pools or a tighter priceLimit";
 
+/** The unchecked allocation of a cook that a simulation settled: no plan passed in one. */
+const noPlanPassed = (reason: string): ComputeAllocation => ({
+  kind: "unchecked",
+  reason,
+  settled: true,
+});
+
 const logsOf = (out: CommandOutput): string[] =>
   Array.isArray(out.json.logs) ? (out.json.logs as string[]) : [];
 const ranOut = (out: CommandOutput): boolean =>
@@ -2718,12 +2725,14 @@ async function withStops(first: Prepared, input: SvmCookInput): Promise<CheckedA
     prepared.stops.unbounded === undefined &&
     prepared.stops.dlmmUnreserved > 0;
   if (dlmm && ranOut(output)) {
-    // The plans this cook tries all read one account snapshot, so they are compared on one state.
-    const snapshot = input.snapshot ?? forkSnapshot();
-    repaired = await repairOutOfUnits(prepared, (plan) => simulate(plan, { snapshot }));
+    repaired = await repairSimulated(simulate, input.snapshot, (run) =>
+      repairOutOfUnits(prepared, run),
+    );
     prepared = repaired.passed?.prepared ?? repaired.last.prepared;
     output = repaired.passed?.output ?? repaired.last.output;
-    allocation = repaired.passed?.allocation ?? RANKED;
+    allocation =
+      repaired.passed?.allocation ??
+      noPlanPassed(repaired.exhausted ? EVERY_PLAN_OUT : EITHER_PLAN);
   } else {
     for (const scale of TIGHTENED) {
       if (
@@ -3376,7 +3385,7 @@ interface OutOfUnitsRepair {
  * are unreserved in it (`dlmmUnreserved`): the first plan tightened to each share of the venues'
  * budget while it runs out, then the reserved plan, which a tightened plan that fails for any other
  * reason goes to as well. `sauce run`, `sauce simulate` and `sauce tx` all make this repair, through
- * `simulate`, which the caller binds to the one account snapshot every plan of the repair reads.
+ * `repairSimulated`, which binds the simulations to the one account snapshot every plan reads.
  */
 async function repairOutOfUnits(
   first: Prepared,
@@ -3414,6 +3423,31 @@ async function repairOutOfUnits(
   return { last: { prepared: reserved, output }, exhausted: exhausted && ranOut(output), budget };
 }
 
+/**
+ * Runs a repair (`repairOutOfUnits`) with its simulations on one account snapshot, in a local copy
+ * that nothing installs. Where the simulator is not available, the repair runs again with the
+ * cluster's simulations, without a snapshot, as the first plan was simulated: a cook that fits one
+ * transaction is simulated by the cluster (`simulatePrepared`). A cook too large for one transaction
+ * already had its first plan in a local copy, so only a cook that fits reaches this retry. Any other
+ * error is the caller's.
+ */
+export async function repairSimulated<P, R>(
+  simulate: (
+    plan: P,
+    options: Pick<SvmCookInput, "snapshot" | "simulatorInstall">,
+  ) => Promise<CommandOutput>,
+  snapshot: ForkSnapshot | undefined,
+  repair: (run: (plan: P) => Promise<CommandOutput>) => Promise<R>,
+): Promise<R> {
+  const shared = snapshot ?? forkSnapshot();
+  try {
+    return await repair((plan) => simulate(plan, { snapshot: shared, simulatorInstall: false }));
+  } catch (error) {
+    if (!(error instanceof SimulatorUnavailableError)) throw error;
+    return repair((plan) => simulate(plan, { snapshot: undefined, simulatorInstall: false }));
+  }
+}
+
 /** What a cook that passes no repaired plan is refused with: every plan ran out, or the reserved plan did. */
 function repairRefusal(repaired: OutOfUnitsRepair): string {
   const [sixty, thirty] = TIGHTENED.map((scale) => `${Math.round(scale * 100)}%`);
@@ -3425,11 +3459,10 @@ function repairRefusal(repaired: OutOfUnitsRepair): string {
         "simulation: offer fewer pools, or a tighter priceLimit, and simulate again";
 }
 
-/** A plan the allocation check settled: `simulated` where a simulation gave its verdict. */
+/** A plan with the allocation its check settled on. */
 interface Settled {
   readonly prepared: Prepared;
   readonly allocation: ComputeAllocation;
-  readonly simulated?: true;
 }
 
 /**
@@ -3455,7 +3488,7 @@ async function checkTxAllocation(
   const { allocation } = checked;
   if (
     allocation.kind !== "unchecked" ||
-    checked.simulated === true ||
+    allocation.settled === true ||
     (checked.prepared.stops?.dlmmUnreserved ?? 0) === 0
   ) {
     return checked;
@@ -3478,11 +3511,10 @@ async function checkedAllocation(
   if (prepared.stops === undefined || prepared.stops.unbounded !== undefined)
     return { prepared, allocation: RANKED };
   const reserved = await prepared.reserved();
-  // The same stops leave no second plan to check this one against, so nothing is simulated: where a
-  // DLMM swap's units are unreserved, that is the case the note exists for.
   if (sameStops(prepared.stops, reserved.stops)) {
-    // Nothing simulates this plan: where a DLMM swap's units are unreserved, it is ranked only where
-    // the reserved plan's estimate fits the cap, as with no DLMM swap, and is unchecked where not.
+    // The same stops leave no second plan to check this one against, so nothing simulates it. Where
+    // a DLMM swap's units are unreserved, it is ranked only where the reserved plan's estimate fits
+    // the cap, as with no DLMM swap, and is unchecked where not.
     return (prepared.stops?.dlmmUnreserved ?? 0) === 0 || reservedFits(reserved.stops!)
       ? { prepared, allocation: RANKED }
       : unchecked(
@@ -3513,29 +3545,23 @@ async function checkedAllocation(
     // repairs it. Any other out-of-units plan is emitted as it was built, as before.
     if (prepared.stops.dlmmUnreserved === 0) return { prepared, allocation: RANKED };
     try {
-      const snapshot = input.snapshot ?? forkSnapshot();
-      const repair = await repairOutOfUnits(prepared, (plan) =>
-        simulate(plan, { snapshot, simulatorInstall: false }),
+      const repair = await repairSimulated(simulate, input.snapshot, (run) =>
+        repairOutOfUnits(prepared, run),
       );
       if (repair.passed !== undefined) {
-        return {
-          prepared: repair.passed.prepared,
-          allocation: repair.passed.allocation,
-          simulated: true,
-        };
+        return { prepared: repair.passed.prepared, allocation: repair.passed.allocation };
       }
       // Simulated, and no plan passed: the cook is emitted as it was built, with the reason.
       return {
         prepared,
-        allocation: { kind: "unchecked", reason: repair.exhausted ? EVERY_PLAN_OUT : EITHER_PLAN },
-        simulated: true,
+        allocation: noPlanPassed(repair.exhausted ? EVERY_PLAN_OUT : EITHER_PLAN),
       };
     } catch (error) {
       return { prepared, allocation: simulatorUnavailable(error) };
     }
   }
   const checked = await compareAllocations(prepared, reserved, output, simulate, input.snapshot);
-  return checked.bothReverted ? { ...unchecked(EITHER_PLAN), simulated: true } : checked;
+  return checked.bothReverted ? { prepared, allocation: noPlanPassed(EITHER_PLAN) } : checked;
 }
 
 /**

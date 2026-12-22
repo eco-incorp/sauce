@@ -6,7 +6,12 @@
 import { address, type Address } from "@solana/kit";
 
 import { requireChain } from "../src/chains/canonical.js";
-import { svmRanOutOfUnits, svmStopLines, svmStopsJson } from "../src/cli/svm-stops.js";
+import {
+  reservedFits,
+  svmRanOutOfUnits,
+  svmStopLines,
+  svmStopsJson,
+} from "../src/cli/svm-stops.js";
 import { compileSauceProgram } from "../src/routes/sauce-route.js";
 import { resolveSvmAccountName } from "../src/svm/account-names.js";
 import {
@@ -19,7 +24,6 @@ import {
   SVM_SWAP_PINNED,
   SVM_SWAP_SKIPPED,
   SVM_SWAP_UNHELD,
-  reservedFits,
   SVM_SWAP_UNHELD_DLMM,
   svmAllocateStops,
   svmComputeStops,

@@ -131,8 +131,9 @@ No language change.
   Only if the cook runs out of compute units do the swaps tighten, and the reserved plan, which
   reserves the DLMM swap's ceiling and skips the swaps the ceiling crowds out, is tried once a
   tightened plan fails. Two DLMM swaps behave the same way. `sauce tx` emits the first plan that
-  passes simulation, or the first plan unchecked when it cannot simulate or none passes;
-  `sauce simulate` and `sauce run` check it before sending.
+  passes simulation, or the first plan unchecked when it cannot simulate or none passes. Where the
+  reserved plan has the same stops and fits the cap, nothing is simulated and `tx` emits the ranked
+  plan. `sauce simulate` and `sauce run` check it before sending.
 
 ### The testing kit
 
@@ -146,7 +147,7 @@ No language change.
   swaps whose units the first plan leaves out of its budget. `svmProgramStops` leaves the DLMM
   ceiling out of that first plan, so a concentrated-liquidity swap beside a DLMM swap is budgeted
   rather than skipped; the reserved plan still reserves it. It also gains `floor`, the units the cook
-  costs with every swap skipped, and `reservedFits`, which says whether that floor fits one cook.
+  costs with every swap skipped.
 
 ## SDK 1.3.0 — 2026-12-22
 

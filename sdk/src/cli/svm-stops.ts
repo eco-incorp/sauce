@@ -5,7 +5,11 @@
  * them. `sauce tx` takes them from the cost table; `sauce simulate` and `sauce run` check them in a
  * simulation, and tighten them where the cook still runs out of compute units.
  */
-import { SVM_SWAP_COSTS, type SvmProgramStops as SvmStops } from "../svm/compute-stops.js";
+import {
+  SVM_COOK_UNITS,
+  SVM_SWAP_COSTS,
+  type SvmProgramStops as SvmStops,
+} from "../svm/compute-stops.js";
 
 /**
  * The units a simulated cook spent besides its venues' programs, from its total and its log: what
@@ -81,14 +85,30 @@ export function svmStopLines(stops: SvmStops): string[] {
   });
 }
 
+/**
+ * How a cook's allocation was checked. `settled`: a simulation ran and no plan passed it, so the
+ * cook is emitted as it was built, with the reason; otherwise the check itself did not run.
+ */
 export type ComputeAllocation =
   | { readonly kind: "ranked" | "reserved" }
-  | { readonly kind: "unchecked"; readonly reason: string };
+  | { readonly kind: "unchecked"; readonly reason: string; readonly settled?: true };
+
+/**
+ * Whether a reserved plan's floor fits one cook. A plan whose stops are the reserved plan's own
+ * (none differs) is sent ranked where it does: the floor includes the DLMM ceilings the first plan
+ * leaves out, so a plan within the cap by it fits. Over it, nothing simulates the plan, so it is
+ * unchecked.
+ */
+export function reservedFits(reserved: SvmStops): boolean {
+  return reserved.floor <= SVM_COOK_UNITS;
+}
 
 export function allocationLine(allocation: ComputeAllocation): string | undefined {
   if (allocation.kind === "ranked") return undefined;
   if (allocation.kind === "unchecked") {
-    return `compute stops: the check against the per-swap reservation did not run: ${allocation.reason}`;
+    return allocation.settled === true
+      ? `compute stops: no plan passed in simulation: ${allocation.reason}`
+      : `compute stops: the check against the per-swap reservation did not run: ${allocation.reason}`;
   }
   return "compute stops: the ranked allocation did not pass in simulation (the program's own check failed, or the cook ran out of compute units); used the per-swap reservation instead";
 }

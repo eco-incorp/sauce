@@ -282,10 +282,12 @@ runs out of compute units after tightening, or a tightened plan that reverts for
 the per-swap reservation passes simulation. Otherwise it is `unchecked`, with
 `computeAllocationReason` explaining why the check did not run or that no plan passed. The plans
 after the first are simulated on one snapshot of the cook's accounts with the same setup facts, read
-once. The comparison does not install the local simulator. If the local simulator is unavailable,
-`tx` can return an unchecked estimate and `run` can use the cluster's simulation before sending. `tx`
-emits the first plan that passes simulation, or the first plan unchecked when it cannot simulate or
-none passes. `run` stops if the ranked plan already reverted and the fallback could not be checked.
+once. Neither the comparison nor the repair installs the local simulator. If the local simulator is
+unavailable, `tx` can return an unchecked estimate and `run` can use the cluster's simulation before
+sending. `tx` emits the first plan that passes simulation, or the first plan unchecked when it cannot
+simulate or none passes. Where the reserved plan has the same stops and fits the cap, nothing is
+simulated and `tx` emits the ranked plan. `run` stops if the ranked plan already reverted and the
+fallback could not be checked.
 RPC and release-check errors stop the command.
 
 `tx` takes its budget from the cost table, so the cook it builds can differ from the one `simulate`
