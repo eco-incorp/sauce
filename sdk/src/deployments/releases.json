@@ -329,6 +329,10 @@
     },
     {
       "compiler": "2.6.5",
+      "npm": {
+        "version": "1.3.0",
+        "integrity": "sha512-92Y9CSCFyyVytTK2CKd5eHeq8HLnReHKby2uSDDHoHEj5U46op7OSIJD697ZK4XMLUQLFLCDGyPHdyozKCgpOA=="
+      },
       "alsoRunsOn": { "v12-evm": ["1.5.0", "1.4.0", "1.3.0"], "v12-svm": ["1.4.0"] },
       "v12-evm": {
         "version": "1.5.2",
