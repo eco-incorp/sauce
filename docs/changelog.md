@@ -174,11 +174,11 @@ No language change.
   new 639-byte size (`HYLO_ACCOUNT_SIZE`, 511 before); it refused every account on mainnet after
   Hylo's on-chain migration grew it, and now refuses one of the old size. Its redeem follows the
   upgraded program: `hyloRedeemOut` charges the redeem fee and pays at par inside the oracle's par
-  band, `hyloRedeemCapacity` is the largest input whose payout the USDC vault holds above its
-  reserve floor, and the quote is 0 outside the par band, past the oracle's confidence tolerance and
-  above the capacity, where `hylo.referenceQuote` quoted the capacity's payout. The state the two
-  redeem helpers take now also carries the pair's redeem fee, par band, confidence tolerance and
-  reserve floor.
+  band, `hyloRedeemCapacity` is the largest input whose payout fits both what the USDC vault holds
+  above its reserve floor and the pair's virtual stablecoin supply, and the quote is 0 outside the
+  par band, past the oracle's confidence tolerance and above the capacity, where
+  `hylo.referenceQuote` quoted the capacity's payout. The state the two redeem helpers take now also
+  carries the pair's redeem fee, par band, confidence tolerance and reserve floor.
 
 ### The testing kit
 
