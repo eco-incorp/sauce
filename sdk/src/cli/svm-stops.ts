@@ -90,7 +90,7 @@ export function allocationLine(allocation: ComputeAllocation): string | undefine
   if (allocation.kind === "unchecked") {
     return `compute stops: the check against the per-swap reservation did not run: ${allocation.reason}`;
   }
-  return "compute stops: the ranked allocation failed the program's own check in simulation; used the per-swap reservation instead";
+  return "compute stops: the ranked allocation did not pass in simulation (the program's own check failed, or the cook ran out of compute units); used the per-swap reservation instead";
 }
 
 /** The stops as `--json` and the MCP server give them. */

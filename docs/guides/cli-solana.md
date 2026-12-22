@@ -273,11 +273,12 @@ swap can fill where it would otherwise be skipped. A pool that cannot trade now 
 cannot afford is held to the skip stop. Its price coming back before the cook lands cannot make
 it trade. Other price changes can still increase the cost of a cook.
 
-Each command reports pools it held or skipped. JSON (`sauce tx` by default, `--json` for
-`simulate` or `run`) gives every pool's estimate in `computeStops`, with `deepTick` for a walk into
+Each command reports pools it held or skipped. JSON (`sauce tx` by default, `--json` for `simulate` or `run`) gives every pool's estimate in `computeStops`, with `deepTick` for a walk into
 the furthest tick array. `computeAllocation` is `ranked`, `reserved` when the ranked plan reverts
-for a reason other than compute and the per-swap reservation passes simulation, or `unchecked`
-with `computeAllocationReason` explaining why the check did not run. Both plans are simulated on
+for a reason other than compute and the per-swap reservation passes simulation, or when the ranked
+plan still runs out of compute units after tightening, with a Meteora DLMM swap in the cook (whose
+units the ranked plan leaves unreserved) and the per-swap reservation passes simulation, or
+`unchecked` with `computeAllocationReason` explaining why the check did not run. Both plans are simulated on
 one snapshot of the cook's accounts with the same setup facts, read once. The comparison does not
 install the local simulator.
 If the local simulator is unavailable, `tx` can return an unchecked estimate and `run` can use

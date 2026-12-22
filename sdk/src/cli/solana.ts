@@ -2715,6 +2715,17 @@ async function withStops(first: Prepared, input: SvmCookInput): Promise<CheckedA
     prepared = await prepared.restop(undefined, scale);
     output = await simulate(prepared);
   }
+  // A cook that still runs out has a DLMM swap whose ceiling the first plan left unreserved: the
+  // reserved plan reserves it, so the swaps the ceiling crowded out skip, and the rest run.
+  if (prepared.stops !== undefined && prepared.stops.dlmmUnreserved > 0 && ranOut(output)) {
+    const reserved = await prepared.reserved();
+    const again = await simulate(reserved);
+    if (again.json.ok !== false) {
+      prepared = reserved;
+      output = again;
+      allocation = RESERVED;
+    }
+  }
   const stops = prepared.stops;
   if (stops === undefined) return { output, prepared, allocation };
   // With no stop to work out again, a cook that runs out is the simulation's own failure.
@@ -3331,8 +3342,58 @@ async function planOf(prepared: Prepared, input: SvmCookInput): Promise<SvmPlan>
   });
 }
 
-/** Test differing estimates only where the planned cook can already be simulated as it will run. */
+/**
+ * The out-of-units repair `sauce run` makes, for `sauce tx`: the first plan tightened at each scale,
+ * then the reserved plan. Returns the first plan that simulates, or undefined when none does.
+ */
+async function outOfUnits(
+  prepared: Prepared,
+  reserved: Prepared,
+  simulate: ReturnType<typeof cookSimulator>["simulate"],
+): Promise<CheckedAllocation | undefined> {
+  const options = { simulatorInstall: false } as const;
+  for (const scale of TIGHTENED) {
+    const tighter = await prepared.restop(undefined, scale);
+    const tried = await simulate(tighter, options);
+    if (tried.json.ok !== false) return { prepared: tighter, output: tried, allocation: RANKED };
+    if (!ranOut(tried)) break;
+  }
+  const again = await simulate(reserved, options);
+  return again.json.ok === false
+    ? undefined
+    : { prepared: reserved, output: again, allocation: RESERVED };
+}
+
+/**
+ * What an unchecked plan says when its first plan leaves a Meteora DLMM swap's units unreserved: a
+ * cook that is not simulated can run out of compute units, so it is simulated before it is sent.
+ */
+const UNRESERVED_DLMM_NOTE =
+  "A Meteora DLMM swap's units are not reserved in this plan, so the cook can run out of compute " +
+  "units if that swap costs more than usual: simulate the cook before sending it";
+
+/**
+ * Test differing estimates only where the planned cook can already be simulated as it will run. Every
+ * unchecked result says so where the plan leaves a DLMM swap's units unreserved: one place, so no
+ * return path can leave the note out.
+ */
 async function checkTxAllocation(
+  prepared: Prepared,
+  input: SvmCookInput,
+  signer: TransactionSigner,
+): Promise<{ prepared: Prepared; allocation: ComputeAllocation }> {
+  const checked = await checkedAllocation(prepared, input, signer);
+  const { allocation } = checked;
+  if (allocation.kind !== "unchecked" || (checked.prepared.stops?.dlmmUnreserved ?? 0) === 0) {
+    return checked;
+  }
+  return {
+    ...checked,
+    allocation: { kind: "unchecked", reason: `${allocation.reason}. ${UNRESERVED_DLMM_NOTE}` },
+  };
+}
+
+async function checkedAllocation(
   prepared: Prepared,
   input: SvmCookInput,
   signer: TransactionSigner,
@@ -3363,7 +3424,17 @@ async function checkTxAllocation(
   } catch (error) {
     return { prepared, allocation: simulatorUnavailable(error) };
   }
-  if (output.json.ok !== false || ranOut(output)) return { prepared, allocation: RANKED };
+  if (output.json.ok !== false) return { prepared, allocation: RANKED };
+  if (ranOut(output)) {
+    // A first plan that runs out with a DLMM swap's units left unreserved is repaired as `sauce run`
+    // repairs it. Any other out-of-units plan is emitted as it was built, as before.
+    if (prepared.stops.dlmmUnreserved === 0) return { prepared, allocation: RANKED };
+    try {
+      return (await outOfUnits(prepared, reserved, simulate)) ?? unchecked(EITHER_PLAN);
+    } catch (error) {
+      return { prepared, allocation: simulatorUnavailable(error) };
+    }
+  }
   const checked = await compareAllocations(prepared, reserved, output, simulate, input.snapshot);
   return checked.bothReverted ? unchecked(EITHER_PLAN) : checked;
 }
@@ -3726,9 +3797,16 @@ export async function svmRunCommand(input: SvmRunInput, files: CliFiles): Promis
         prepared = checked.prepared;
       } catch (error) {
         if (!(error instanceof SimulatorUnavailableError)) throw error;
+        // The plan sent is the first plan, with any DLMM swap's units unreserved: the cluster's
+        // simulation below refuses a cook that would run out before anything is sent.
+        const dlmm = (prepared.stops?.dlmmUnreserved ?? 0) > 0;
         stopNotes.push(
           `the stops could not be checked in a simulation first (${(error as Error).message.split("\n")[0]}): ` +
-            "they are the cost table's, and the cook is simulated on the cluster before it is sent",
+            "they are the cost table's, and the cook is simulated on the cluster before it is sent" +
+            (dlmm
+              ? ". A Meteora DLMM swap's units are not reserved in this plan, so the cook can run out of " +
+                "compute units if that swap costs more than usual; the cluster's simulation refuses such a cook"
+              : ""),
         );
       }
     }

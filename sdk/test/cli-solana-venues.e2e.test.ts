@@ -107,6 +107,8 @@ let copyReads:
       readonly balance: bigint | null;
     }>
   | undefined;
+// Runs once after a fork opens: a test makes the simulator unavailable from its first simulation on.
+let afterFork: (() => void) | undefined;
 jest.unstable_mockModule("../src/cli/svm-fork.js", () => ({
   ...realFork,
   openFork: async (...args: Parameters<typeof realFork.openFork>) => {
@@ -116,6 +118,9 @@ jest.unstable_mockModule("../src/cli/svm-fork.js", () => ({
       snapshot: args[4],
       balance: fork.account(args[2][1]!)?.lamports ?? null,
     });
+    const hook = afterFork;
+    afterFork = undefined;
+    hook?.();
     return fork;
   },
 }));
@@ -669,6 +674,164 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
     const refused = await sauce("compile", priced, "--chain", "solana", "--json");
     expect(refused.code).not.toBe(0);
     expect(refused.stderr).toContain("(pool, tokenIn, tokenOut, amountIn, minOut)");
+  }, 300_000);
+
+  it("trades an Orca swap beside a Meteora DLMM swap in one cook, when the compute units fit", async () => {
+    restoreVenues(harness.svm);
+    const file = program(
+      "dlmm-orca",
+      "function main(dlmm: Address, orca: Address, amountIn: Uint256, priceLimit: Uint256): Uint256 {\n" +
+        "  const fromDlmm = Meteora.DLMM.swap(dlmm, USDC, WSOL, amountIn, 1);\n" +
+        "  const fromOrca = Orca.Whirlpool.swap(orca, USDC, WSOL, amountIn, priceLimit, 1);\n" +
+        "  return fromDlmm + fromOrca;\n}\n",
+    );
+    const orca = pool("orca-whirlpool-sol-usdc");
+    const amount = 50n * 10n ** 6n;
+    const args = ["--args", DLMM_POOL, orca.pool, String(amount), String(priceAbove(orca.name))];
+    const tx = json(
+      await sauce(
+        "tx",
+        file,
+        "--chain",
+        "solana",
+        "--rpc-url",
+        SOLANA_URL,
+        "--owner",
+        owner.signer.address,
+        ...args,
+      ),
+    );
+    // The Orca leg is not skipped by the DLMM swap's ceiling: the first plan budgets without it.
+    expect(tx.computeStops).toEqual([expect.objectContaining({ skipped: false })]);
+
+    const simulated = json(await simulate(file, ...args));
+    expect(simulated).toMatchObject({ ok: true });
+    expect(simulated.computeStops).toEqual([expect.objectContaining({ skipped: false })]);
+    const held = harness.svm.getAccount(potWsol).exists ? tokenAmount(harness, potWsol) : 0n;
+    const before = tokenAmount(harness, potUsdc);
+    expect(json(await run(file, ...args))).toMatchObject({ cook: { status: "success" } });
+    // Both legs paid their input from the Pot: a skipped Orca leg would leave `amount` unspent.
+    expect(tokenAmount(harness, potUsdc)).toBe(before - amount - amount);
+    expect(tokenAmount(harness, potWsol) - held).toBeGreaterThan(0n);
+    expect(BigInt(simulated.returned as string)).toBe(tokenAmount(harness, potWsol) - held);
+  }, 300_000);
+
+  it("says a DLMM swap's units are unreserved in a tx plan the simulator could not check", async () => {
+    if (!harness.svm.getAccount(pot).exists) {
+      const init = program("dlmm-orca-init", "function main(): Uint256 { return 0; }");
+      expect(json(await run(init))).toMatchObject({ cook: { status: "success" } });
+    }
+    restoreVenues(harness.svm);
+    setTokenAccount(harness, potWsol, WSOL, pot, 0n);
+    setTokenAccount(harness, potUsdc, USDC, pot, 1_000n * 10n ** 6n);
+    const file = program(
+      "dlmm-orca-unchecked",
+      "function main(dlmm: Address, orca: Address, amountIn: Uint256, priceLimit: Uint256): Uint256 {\n" +
+        "  const fromDlmm = Meteora.DLMM.swap(dlmm, USDC, WSOL, amountIn, 1);\n" +
+        "  const fromOrca = Orca.Whirlpool.swap(orca, USDC, WSOL, amountIn, priceLimit, 1);\n" +
+        "  return fromDlmm + fromOrca;\n}\n",
+    );
+    const orca = pool("orca-whirlpool-sol-usdc");
+    const args = [
+      "--args",
+      DLMM_POOL,
+      orca.pool,
+      String(50n * 10n ** 6n),
+      String(priceAbove(orca.name)),
+    ];
+    simulatorMissing = true;
+    let installed = 0;
+    realOptional.useRuntime({
+      installer: {
+        install: async () => {
+          installed++;
+          throw new Error("unexpected npm install");
+        },
+      },
+    });
+    try {
+      const out = json(
+        await sauce(
+          "tx",
+          file,
+          "--chain",
+          "solana",
+          "--rpc-url",
+          SOLANA_URL,
+          "--owner",
+          owner.signer.address,
+          ...args,
+        ),
+      );
+      expect(out).toMatchObject({ computeAllocation: "unchecked" });
+      expect(out.computeAllocationReason).toContain(
+        "the local simulator is not available: LiteSVM is not installed for this sauce (sauce runtime install)",
+      );
+      expect(out.computeAllocationReason).toContain(
+        "A Meteora DLMM swap's units are not reserved in this plan",
+      );
+      expect(out.computeAllocationReason).toContain("simulate the cook before sending it");
+      expect(installed).toBe(0);
+    } finally {
+      simulatorMissing = false;
+      realOptional.useRuntime({ installer: undefined });
+    }
+  }, 300_000);
+
+  it("keeps the DLMM warning when the simulator fails inside the plan comparison", async () => {
+    if (!harness.svm.getAccount(pot).exists) {
+      const init = program("dlmm-orca-init", "function main(): Uint256 { return 0; }");
+      expect(json(await run(init))).toMatchObject({ cook: { status: "success" } });
+    }
+    restoreVenues(harness.svm);
+    setTokenAccount(harness, potWsol, WSOL, pot, 0n);
+    setTokenAccount(harness, potUsdc, USDC, pot, 1_000n * 10n ** 6n);
+    // The DLMM swap's own floor is out of reach, so the first plan's simulation reverts (not out of
+    // compute units), and the comparison with the reserved plan is the next simulation.
+    const file = program(
+      "dlmm-orca-floor",
+      "function main(dlmm: Address, orca: Address, amountIn: Uint256, priceLimit: Uint256, floor: Uint256): Uint256 {\n" +
+        "  const fromDlmm = Meteora.DLMM.swap(dlmm, USDC, WSOL, amountIn, floor);\n" +
+        "  const fromOrca = Orca.Whirlpool.swap(orca, USDC, WSOL, amountIn, priceLimit, 1);\n" +
+        "  return fromDlmm + fromOrca;\n}\n",
+    );
+    const orca = pool("orca-whirlpool-sol-usdc");
+    const args = [
+      "--args",
+      DLMM_POOL,
+      orca.pool,
+      String(50n * 10n ** 6n),
+      String(priceAbove(orca.name)),
+      String(10n ** 30n),
+    ];
+    afterFork = () => {
+      simulatorMissing = true;
+    };
+    try {
+      const out = json(
+        await sauce(
+          "tx",
+          file,
+          "--chain",
+          "solana",
+          "--rpc-url",
+          SOLANA_URL,
+          "--owner",
+          owner.signer.address,
+          ...args,
+        ),
+      );
+      expect(out).toMatchObject({ computeAllocation: "unchecked" });
+      expect(out.computeAllocationReason).toContain(
+        "the local simulator is not available: LiteSVM is not installed for this sauce (sauce runtime install)",
+      );
+      expect(out.computeAllocationReason).toContain(
+        "A Meteora DLMM swap's units are not reserved in this plan",
+      );
+    } finally {
+      afterFork = undefined;
+      simulatorMissing = false;
+    }
   }, 300_000);
 
   it("refuses a pool no price-limit venue owns before the cook, and another venue's on chain", async () => {

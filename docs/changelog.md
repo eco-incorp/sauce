@@ -115,6 +115,31 @@ Up to 0.99.6, a program compiled through the SDK could not carry type annotation
 The examples for those releases that use annotations compile with the compiler the release ships,
 which the SDK exports as `@eco-incorp/sauce/compiler`.
 
+## Unreleased
+
+Same compiler and engines as 1.3.0.
+
+### SauceScript
+
+No language change.
+
+### The `sauce` command and the MCP server
+
+- **Fixed (Solana): a Meteora DLMM swap no longer skips the cook's other swaps by estimate.** A
+  cook with a DLMM swap budgets its other swaps without that swap's worst-case ceiling, so a
+  concentrated-liquidity swap beside one trades, to its stop where its whole walk would not fit.
+  Only if the cook runs out of compute units do the swaps tighten, and only if that still runs out
+  does the reserved plan, which reserves the DLMM swap's ceiling, skip them. Two DLMM swaps behave the
+  same way. `sauce tx` emits the first plan, and says the plan was not checked when it cannot
+  simulate it; `sauce simulate` and `sauce run` check it before sending.
+
+### The testing kit
+
+- **Changed (Solana): a cook with a Meteora DLMM swap runs out of compute units in the testing kit
+  rather than skipping its other swaps.** The kit budgets the other swaps without the DLMM swap's
+  ceiling, and it does not retry with less when a cook runs out, unlike `sauce run`. Such a cook
+  fails in the kit with a reason that says it ran out of compute units.
+
 ## SDK 1.3.0 — 2026-12-22
 
 Compiler 2.6.5, v12-evm 1.5.2, kitchen-evm 1.5.2, v12-svm 1.4.1 and kitchen-svm 1.1.0. New since
