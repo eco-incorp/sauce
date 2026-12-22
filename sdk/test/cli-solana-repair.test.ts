@@ -2,10 +2,12 @@
  * The simulations of a Meteora DLMM cook's repair (`cli/solana.ts#repairSimulated`): one account
  * snapshot, read in a local copy with nothing installed; where the simulator is missing, the same
  * repair with the cluster's simulations and no snapshot, which a cook that fits one transaction is
- * simulated by. An error that is not the simulator's is not retried.
+ * simulated by. An error that is not the simulator's is not retried. Also which allocation the
+ * repair settles on (`repairAllocation`) and which failed simulations settle a cook as a revert
+ * (`settlesRevert`).
  */
 import type { CommandOutput } from "../src/cli/commands.js";
-import { repairSimulated, settlesTightenedRevert } from "../src/cli/solana.js";
+import { repairAllocation, repairSimulated, settlesRevert } from "../src/cli/solana.js";
 import { forkSnapshot, SimulatorUnavailableError } from "../src/cli/svm-fork.js";
 
 interface Options {
@@ -31,6 +33,43 @@ const tryThenReserved = async (
   const tightened = await run("tightened");
   return tightened.json.ok === false ? run("reserved") : tightened;
 };
+
+// What the cluster reports for a one-transaction cook whose recipient has no USDC account yet: the
+// simulation reverts on the token program's error and names the account `run` creates.
+const missingRecipient: CommandOutput = {
+  text: "",
+  json: {
+    ok: false,
+    path: "simulateTransaction",
+    reason: "program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA failed: 3",
+    missingAccounts: [
+      "the account toUSDC: 11111111111111111111111111111111 does not exist on solana",
+    ],
+    logs: [],
+  },
+};
+
+// A revert with every account in place, for another reason.
+const reverted: CommandOutput = {
+  text: "",
+  json: { ok: false, path: "simulateTransaction", reason: "program failed: 1", logs: [] },
+};
+
+// A simulation that ran out of compute units, with the logs the cluster and the copy give for it.
+const outOfUnits = (extra: Record<string, unknown> = {}): CommandOutput => ({
+  text: "",
+  json: {
+    ok: false,
+    path: "simulateTransaction",
+    reason: "program failed: exceeded CUs meter at BPF instruction",
+    logs: [
+      "Program engine invoke [1]",
+      "Program engine consumed 1400000 of 1400000 compute units",
+      "Program engine failed: exceeded CUs meter at BPF instruction",
+    ],
+    ...extra,
+  },
+});
 
 describe("the simulations of a DLMM cook's repair", () => {
   it("with LiteSVM missing, reaches the reserved plan through the cluster and installs nothing", async () => {
@@ -98,35 +137,68 @@ describe("the simulations of a DLMM cook's repair", () => {
   });
 });
 
-describe("the settle decision for a tightened plan that reverts", () => {
-  // What the cluster reports for a one-transaction cook whose recipient has no USDC account yet:
-  // the simulation reverts on the token program's error and names the account `run` creates.
-  const missingRecipient: CommandOutput = {
-    text: "",
-    json: {
-      ok: false,
-      path: "simulateTransaction",
-      reason: "program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA failed: 3",
-      missingAccounts: [
-        "the account toUSDC: 11111111111111111111111111111111 does not exist on solana",
-      ],
-      logs: [],
-    },
-  };
-
+describe("the settle decision for a plan that reverts", () => {
   it("does not settle a revert while a cook account is still to be created", () => {
-    expect(settlesTightenedRevert(missingRecipient)).toBe(false);
+    expect(settlesRevert(missingRecipient)).toBe(false);
   });
 
   it("settles a revert with every account in place", () => {
-    const reverted: CommandOutput = {
-      text: "",
-      json: { ok: false, path: "simulateTransaction", reason: "program failed: 1", logs: [] },
-    };
-    expect(settlesTightenedRevert(reverted)).toBe(true);
+    expect(settlesRevert(reverted)).toBe(true);
   });
 
   it("does not settle a cook that succeeds", () => {
-    expect(settlesTightenedRevert(output(true))).toBe(false);
+    expect(settlesRevert(output(true))).toBe(false);
+  });
+
+  it("does not settle a plan that ran out of compute units", () => {
+    expect(settlesRevert(outOfUnits())).toBe(false);
+  });
+});
+
+describe("the allocation a DLMM repair settles on", () => {
+  it("reserves the cook, unsettled, when its last plan reverts only for an account still to be created", () => {
+    expect(repairAllocation({ last: { output: missingRecipient }, exhausted: false })).toEqual({
+      kind: "reserved",
+    });
+  });
+
+  it("settles a revert with every account in place as reverted for another reason", () => {
+    expect(repairAllocation({ last: { output: reverted }, exhausted: false })).toMatchObject({
+      kind: "unchecked",
+      settled: true,
+      reason: expect.stringContaining("reverts in simulation with either plan"),
+    });
+  });
+
+  it("settles every plan out of compute units when the repair ran out with every plan", () => {
+    expect(repairAllocation({ last: { output: outOfUnits() }, exhausted: true })).toMatchObject({
+      kind: "unchecked",
+      settled: true,
+      reason: expect.stringContaining("runs out of compute units in simulation with every plan"),
+    });
+  });
+
+  it("still settles every plan out when the last plan also names an account still to be created", () => {
+    const last = outOfUnits({ missingAccounts: missingRecipient.json.missingAccounts });
+    expect(repairAllocation({ last: { output: last }, exhausted: true })).toMatchObject({
+      kind: "unchecked",
+      settled: true,
+      reason: expect.stringContaining("runs out of compute units in simulation with every plan"),
+    });
+  });
+
+  it("settles as a revert, not every plan out, when the last plan ran out but another plan reverted", () => {
+    expect(repairAllocation({ last: { output: outOfUnits() }, exhausted: false })).toMatchObject({
+      kind: "unchecked",
+      settled: true,
+      reason: expect.stringContaining("reverts in simulation with either plan"),
+    });
+  });
+
+  it("keeps the allocation of the plan that passed", () => {
+    const passed = { allocation: { kind: "reserved" } as const };
+    expect(repairAllocation({ passed, last: { output: output(true) }, exhausted: false })).toEqual({
+      kind: "reserved",
+    });
   });
 });

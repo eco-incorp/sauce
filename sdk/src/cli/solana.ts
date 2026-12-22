@@ -2588,14 +2588,34 @@ const logsOf = (out: CommandOutput): string[] =>
 const ranOut = (out: CommandOutput): boolean =>
   out.json.ok === false && svmRanOutOfUnits(logsOf(out));
 /**
- * Whether a tightened plan that failed settles the cook as reverted for another reason. Not while
- * the cook still needs an account `sauce run` creates before it sends: a cluster simulation
- * reports such an account missing and reverts on it, but the cook sent after its creation works.
+ * Whether a failed simulation settles the cook as reverted for another reason: in the tightened
+ * loop, and as the last plan of a DLMM repair. Not while the cook still needs an account
+ * `sauce run` creates before it sends: a cluster simulation reports such an account missing and
+ * reverts on it, but the cook sent after its creation works.
  */
-export function settlesTightenedRevert(out: CommandOutput): boolean {
+export function settlesRevert(out: CommandOutput): boolean {
   const missing = out.json.missingAccounts;
   const none = !Array.isArray(missing) || missing.length === 0;
   return out.json.ok === false && !ranOut(out) && none;
+}
+
+/**
+ * The allocation a DLMM repair settles on (`repairOutOfUnits`, read as its result). A plan that
+ * passed keeps its own allocation. Otherwise the last plan, the reserved one, settles the cook: as
+ * out of compute units, when it ran out (with every plan out or not), or as reverted for another
+ * reason, when it did not run out and settles as a revert. A revert that names an account
+ * `sauce run` still creates is not settled: the reserved plan is the one `run` sends, after that
+ * account exists.
+ */
+export function repairAllocation(repair: {
+  readonly passed?: { readonly allocation: ComputeAllocation };
+  readonly last: { readonly output: CommandOutput };
+  readonly exhausted: boolean;
+}): ComputeAllocation {
+  if (repair.passed !== undefined) return repair.passed.allocation;
+  const { output } = repair.last;
+  if (ranOut(output)) return noPlanPassed(repair.exhausted ? EVERY_PLAN_OUT : EITHER_PLAN);
+  return settlesRevert(output) ? noPlanPassed(EITHER_PLAN) : RESERVED;
 }
 
 function sameStops(a: SvmProgramStops | undefined, b: SvmProgramStops | undefined): boolean {
@@ -2748,9 +2768,7 @@ async function withStops(first: Prepared, input: SvmCookInput): Promise<CheckedA
     );
     prepared = repaired.passed?.prepared ?? repaired.last.prepared;
     output = repaired.passed?.output ?? repaired.last.output;
-    allocation =
-      repaired.passed?.allocation ??
-      noPlanPassed(repaired.exhausted ? EVERY_PLAN_OUT : EITHER_PLAN);
+    allocation = repairAllocation(repaired);
   } else {
     for (const scale of TIGHTENED) {
       if (
@@ -2762,7 +2780,7 @@ async function withStops(first: Prepared, input: SvmCookInput): Promise<CheckedA
       }
       prepared = await prepared.restop(undefined, scale);
       output = await simulate(prepared);
-      if (settlesTightenedRevert(output)) {
+      if (settlesRevert(output)) {
         allocation = noPlanPassed(tightenedReverted(scale));
         break;
       }
