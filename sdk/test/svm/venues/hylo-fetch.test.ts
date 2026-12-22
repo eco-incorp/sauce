@@ -8,6 +8,7 @@
 import { resolve } from "node:path";
 import {
   hylo,
+  hyloMintOut,
   hyloRedeemCapacity,
   hyloRedeemOut,
   liveStateFrom,
@@ -15,7 +16,7 @@ import {
   USDC_PAIR_ACCOUNT,
   USDC_USD_PYTH_FEED,
 } from "../../../src/svm/venues/hylo/index.js";
-import type { HyloPoolConfig } from "../../../src/svm/venues/hylo/index.js";
+import type { HyloMintState, HyloPoolConfig } from "../../../src/svm/venues/hylo/index.js";
 import type { AccountBytesMap } from "../../../src/svm/venues/types.js";
 import { fixtureBytesMap, fixtureLoader, loadFixtures } from "../fixtures.js";
 
@@ -32,6 +33,9 @@ const PAIR_RESERVE_FLOOR_EXP = 90;
 const VAULT_AMOUNT = 64;
 const HUGE = 1_000_000_000_000_000n;
 const FLOOR = 300_000_000_000n;
+// The USDC/USD feed's price scale (exponent -8). The redeem pays at par and ignores it; the export
+// takes it, so the tests pass the feed's own.
+const PRICE_SCALE = 10n;
 
 const copyOf = (state: AccountBytesMap, address: string): Uint8Array => {
   const bytes = state[address];
@@ -65,6 +69,27 @@ describe("hylo fetchPoolConfig on the upgraded Hylo account", () => {
       intervalSecsAtFetch: 60n,
       priceScale: 10n,
     });
+  });
+});
+
+describe("hylo quote helpers keep the signatures the export has always had", () => {
+  it("prices the mint from the five fields it always read, typed as HyloMintState", () => {
+    // A literal of only those five fields type-checks; a required redeem-only field would not.
+    const mint: HyloMintState = {
+      feeBits: 0n,
+      vsupply: 1_000_000_000_000n,
+      priceRaw: 100_000_000n,
+      confRaw: 0n,
+      vaultBalance: 0n,
+    };
+    // 1 USDC at a price of exactly 1.00 (raw 100000000, exponent -8) and a zero fee: 1 hyUSD.
+    expect(hyloMintOut(mint, 10n, 1_000_000n)).toBe(1_000_000n);
+  });
+
+  it("takes the redeem's price scale second and the input last, so distinct values cannot swap", () => {
+    const live = liveStateFrom(fixtureBytesMap(fixtures));
+    // The redeem pays at par less its 20 bps fee: 1e6 in pays 998000, whatever the scale is.
+    expect(hyloRedeemOut(live, 7n, 1_000_000n)).toBe(998_000n);
   });
 });
 
@@ -110,8 +135,8 @@ describe("hylo redeem against the live pair (slot 484279770)", () => {
       const state = withRoomyLiquidity(base, FLOOR + headroom);
       const cap = hyloRedeemCapacity(liveStateFrom(state), (await redeemCfg()).priceScale);
       expect(cap).toBeGreaterThan(0n);
-      expect(hyloRedeemOut(liveStateFrom(state), cap)).toBeLessThanOrEqual(headroom);
-      expect(hyloRedeemOut(liveStateFrom(state), cap + 1n)).toBeGreaterThan(headroom);
+      expect(hyloRedeemOut(liveStateFrom(state), PRICE_SCALE, cap)).toBeLessThanOrEqual(headroom);
+      expect(hyloRedeemOut(liveStateFrom(state), PRICE_SCALE, cap + 1n)).toBeGreaterThan(headroom);
     },
   );
 
@@ -123,8 +148,8 @@ describe("hylo redeem against the live pair (slot 484279770)", () => {
     const atFloor = liveStateFrom(withRoomyLiquidity(base, FLOOR));
     const cap = hyloRedeemCapacity(atFloor, scale);
     expect(cap).toBe(1n);
-    expect(hyloRedeemOut(atFloor, cap)).toBe(0n);
-    expect(hyloRedeemOut(atFloor, cap + 1n)).toBeGreaterThan(0n);
+    expect(hyloRedeemOut(atFloor, PRICE_SCALE, cap)).toBe(0n);
+    expect(hyloRedeemOut(atFloor, PRICE_SCALE, cap + 1n)).toBeGreaterThan(0n);
   });
 
   it("keeps the virtual supply as a cap when it is below the vault's headroom", async () => {
@@ -138,10 +163,10 @@ describe("hylo redeem against the live pair (slot 484279770)", () => {
     );
     const cap = hyloRedeemCapacity(liveStateFrom(state), (await redeemCfg()).priceScale);
     expect(cap).toBe(1_002_004_009n);
-    expect(hyloRedeemOut(liveStateFrom(state), cap)).toBe(1_000_000_000n);
+    expect(hyloRedeemOut(liveStateFrom(state), PRICE_SCALE, cap)).toBe(1_000_000_000n);
     // One input past the capacity pays one base unit past the virtual supply: the boundary is the
     // capacity, and the mirror refuses it (quote zero) rather than paying the capacity's amount.
-    expect(hyloRedeemOut(liveStateFrom(state), cap + 1n)).toBe(1_000_000_001n);
+    expect(hyloRedeemOut(liveStateFrom(state), PRICE_SCALE, cap + 1n)).toBe(1_000_000_001n);
     expect(hylo.referenceQuote(await redeemCfg(), state, cap + 1n, 0n)).toBe(0n);
   });
 

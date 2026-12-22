@@ -434,13 +434,17 @@ export function hyloGate(cfg: PoolConfig, now: bigint): void {
  */
 export class SvmHyloDriftError extends Error {}
 
-/** Live oracle + pair state a quote needs — read fresh (not cached) every trade. */
-export interface HyloLiveState {
+/** The pair and oracle state the mint quote needs, read fresh (not cached) every trade. */
+export interface HyloMintState {
   feeBits: bigint; // N4
   vsupply: bigint; // N6
   priceRaw: bigint;
   confRaw: bigint;
   vaultBalance: bigint; // N6, only meaningful for the redeem direction
+}
+
+/** Live oracle + pair state a redeem quote needs — read fresh (not cached) every trade. */
+export interface HyloLiveState extends HyloMintState {
   reserveFloorBits: bigint; // the reserve floor's mantissa, N6 when reserveFloorExpByte is RESERVE_FLOOR_EXP_BYTE
   reserveFloorExpByte: number; // the floor's exponent as its raw i8 byte
   redeemFeeBits: bigint; // N4, the redeem's fee (feeBits is the mint's)
@@ -476,7 +480,7 @@ export function liveStateFrom(state: AccountBytesMap): HyloLiveState {
 }
 
 /** TS mirror of the emitted mint (aToB) fragment. */
-export function hyloMintOut(live: HyloLiveState, priceScale: bigint, x: bigint): bigint {
+export function hyloMintOut(live: HyloMintState, priceScale: bigint, x: bigint): bigint {
   if (x <= 0n) return 0n;
   const { feeBits, priceRaw, confRaw } = live;
   if (feeBits >= N4_ONE) return 0n;
@@ -529,9 +533,11 @@ export function hyloRedeemCapacity(live: HyloLiveState, priceScale: bigint): big
 
 /**
  * TS mirror of the emitted redeem (bToA) fragment: the input less the redeem fee, paid at par.
- * `x` is already clamped to the capacity above.
+ * `x` is already clamped to the capacity above. `_priceScale` is not used: the redeem pays at par.
+ * The argument keeps the three-argument signature `hyloRedeemOut(live, priceScale, x)` that main
+ * exports, so a caller of the export is not broken.
  */
-export function hyloRedeemOut(live: HyloLiveState, x: bigint): bigint {
+export function hyloRedeemOut(live: HyloLiveState, _priceScale: bigint, x: bigint): bigint {
   if (x <= 0n) return 0n;
   if (live.redeemFeeBits >= N4_ONE) return 0n;
   return mulDivFloor(x, N4_ONE - live.redeemFeeBits, N4_ONE);
@@ -713,7 +719,7 @@ function referenceQuote(cfg: PoolConfig, state: AccountBytesMap, amountIn: bigin
   if (c.direction === "aToB") return hyloMintOut(live, c.priceScale, amountIn);
   const cap = hyloRedeemCapacity(live, c.priceScale);
   // Above the capacity the program refuses the redeem, so the quote is zero, not the capacity's payout.
-  return amountIn > cap ? 0n : hyloRedeemOut(live, amountIn);
+  return amountIn > cap ? 0n : hyloRedeemOut(live, c.priceScale, amountIn);
 }
 
 export const hylo: SvmVenueAdapter = {
