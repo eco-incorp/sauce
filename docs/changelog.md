@@ -137,7 +137,8 @@ No language change.
   it sends it.
 
 - **Fixed (Solana): a cook with no Meteora DLMM swap whose tightened compute plan reverts in
-  simulation for another reason is refused by `sauce run` before it sets anything up.**
+  simulation for another reason is refused by `sauce run` before it sets anything up, unless an
+  account the cook needs is still to be created.**
 
 ### The testing kit
 

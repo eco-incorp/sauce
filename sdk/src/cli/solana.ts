@@ -2587,6 +2587,16 @@ const logsOf = (out: CommandOutput): string[] =>
   Array.isArray(out.json.logs) ? (out.json.logs as string[]) : [];
 const ranOut = (out: CommandOutput): boolean =>
   out.json.ok === false && svmRanOutOfUnits(logsOf(out));
+/**
+ * Whether a tightened plan that failed settles the cook as reverted for another reason. Not while
+ * the cook still needs an account `sauce run` creates before it sends: a cluster simulation
+ * reports such an account missing and reverts on it, but the cook sent after its creation works.
+ */
+export function settlesTightenedRevert(out: CommandOutput): boolean {
+  const missing = out.json.missingAccounts;
+  const none = !Array.isArray(missing) || missing.length === 0;
+  return out.json.ok === false && !ranOut(out) && none;
+}
 
 function sameStops(a: SvmProgramStops | undefined, b: SvmProgramStops | undefined): boolean {
   return (
@@ -2752,7 +2762,7 @@ async function withStops(first: Prepared, input: SvmCookInput): Promise<CheckedA
       }
       prepared = await prepared.restop(undefined, scale);
       output = await simulate(prepared);
-      if (output.json.ok === false && !ranOut(output)) {
+      if (settlesTightenedRevert(output)) {
         allocation = noPlanPassed(tightenedReverted(scale));
         break;
       }

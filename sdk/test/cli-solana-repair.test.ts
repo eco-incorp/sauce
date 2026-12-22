@@ -5,7 +5,7 @@
  * simulated by. An error that is not the simulator's is not retried.
  */
 import type { CommandOutput } from "../src/cli/commands.js";
-import { repairSimulated } from "../src/cli/solana.js";
+import { repairSimulated, settlesTightenedRevert } from "../src/cli/solana.js";
 import { forkSnapshot, SimulatorUnavailableError } from "../src/cli/svm-fork.js";
 
 interface Options {
@@ -95,5 +95,38 @@ describe("the simulations of a DLMM cook's repair", () => {
       "the cluster refused the read",
     );
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe("the settle decision for a tightened plan that reverts", () => {
+  // What the cluster reports for a one-transaction cook whose recipient has no USDC account yet:
+  // the simulation reverts on the token program's error and names the account `run` creates.
+  const missingRecipient: CommandOutput = {
+    text: "",
+    json: {
+      ok: false,
+      path: "simulateTransaction",
+      reason: "program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA failed: 3",
+      missingAccounts: [
+        "the account toUSDC: 11111111111111111111111111111111 does not exist on solana",
+      ],
+      logs: [],
+    },
+  };
+
+  it("does not settle a revert while a cook account is still to be created", () => {
+    expect(settlesTightenedRevert(missingRecipient)).toBe(false);
+  });
+
+  it("settles a revert with every account in place", () => {
+    const reverted: CommandOutput = {
+      text: "",
+      json: { ok: false, path: "simulateTransaction", reason: "program failed: 1", logs: [] },
+    };
+    expect(settlesTightenedRevert(reverted)).toBe(true);
+  });
+
+  it("does not settle a cook that succeeds", () => {
+    expect(settlesTightenedRevert(output(true))).toBe(false);
   });
 });
