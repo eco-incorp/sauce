@@ -24,8 +24,11 @@ on:
 permissions:
   contents: read
 
+# The group names the version, so runs of different versions never cancel each other. Runs of one
+# version queue behind the running one (cancel-in-progress is false), and a newer queued run replaces
+# an older queued one; the replacement does the same work, so the listing is not lost.
 concurrency:
-  group: publish-mcp
+  group: publish-mcp-${{ inputs.version }}
   cancel-in-progress: false
 
 jobs:
@@ -64,6 +67,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: refs/tags/v${{ inputs.version }}
+          # Nothing after this step uses git, and the job runs a downloaded binary, so the token stays out
+          # of the clone's config.
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
