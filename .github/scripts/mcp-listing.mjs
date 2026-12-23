@@ -97,19 +97,38 @@ export function stampListing(server, target, published) {
 /**
  * The listing a published package carries: the server.json packed in `archive`, the tarball npm served
  * for it. `tar` reads the bytes from stdin and writes nothing to disk, and no code from the package
- * runs. A tarball with no such file predates the registry listing. Checked as `checkListing` checks it,
- * against `name` and `mcpName` from main's package.json.
+ * runs. A tarball with no such file predates the registry listing. The file must be the tarball's only
+ * entry of that name and a regular file, so the bytes read are the bytes npm's integrity names: a second
+ * entry, a hard link or a symbolic link is refused. Checked as `checkListing` checks it, against `name`
+ * and `mcpName` from main's package.json.
  */
 export function listingFromArchive(archive, { name, version, mcpName }) {
+  const where = `${name}@${version}`;
   const members = execFileSync("tar", ["-tzf", "-"], {
     input: archive,
     encoding: "utf8",
     maxBuffer: TAR_LIST_BYTES,
   }).split("\n");
-  if (!members.includes(LISTING)) {
+  const entries = members.filter((member) => member === LISTING).length;
+  if (entries === 0) {
+    throw new ListingError(`${where} predates the registry listing: its tarball has no ${LISTING}`);
+  }
+  if (entries > 1) {
     throw new ListingError(
-      `${name}@${version} predates the registry listing: its tarball has no ${LISTING}`,
+      `${where} has ${entries} entries named ${LISTING}; the listing must be one regular file`,
     );
+  }
+  // `tar -tv` starts each entry's line with its type: `-` for a regular file, `h` for a hard link, `l`
+  // for a symbolic link. Naming the entry makes tar print only its line, or those under it.
+  const lines = execFileSync("tar", ["-tvzf", "-", LISTING], {
+    input: archive,
+    encoding: "utf8",
+    maxBuffer: TAR_LIST_BYTES,
+  })
+    .split("\n")
+    .filter((line) => line !== "");
+  if (lines.length !== 1 || lines[0][0] !== "-") {
+    throw new ListingError(`${where}'s ${LISTING} is not a regular file`);
   }
   const server = JSON.parse(
     execFileSync("tar", ["-xzOf", "-", LISTING], { input: archive, encoding: "utf8" }),

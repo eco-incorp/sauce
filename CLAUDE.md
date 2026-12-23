@@ -2283,8 +2283,9 @@ copies that `mcpName` as a newer version: the registry's npm check (`internal/va
 in registry v1.8.41) only checks that the listed package carries the listing's name as its `mcpName`, and a
 published version cannot be replaced. The listing run runs `main`'s `.github/scripts/mcp-listing.mjs`,
 and the listing it publishes is the `server.json` packed in the npm tarball of the version, the bytes npm
-served, held to npm's `sha512` integrity for them. A release therefore carries its own reviewed listing,
-and no git tag is read: a tag cannot change what is listed. The name and `mcpName` come from `main`'s
+served, held to npm's `sha512` integrity for them. Every release carries its own packed listing, and its text
+is exactly as protected as the npm publish itself. No git tag is read: a tag cannot change what is listed. The
+name and `mcpName` come from `main`'s
 `package.json`. A retry of an old version publishes that version's packed listing; a fix to the script on
 `main` reaches a retry only through a new dispatch, since a rerun keeps its commit. A wrong listing is fixed
 by the next release. The packed file keeps the placeholder version `1.0.0` that the committed file has,
@@ -2294,8 +2295,8 @@ accepts a publish before it serves it: for 1.3.0 the metadata came about eight m
 and the tarball about three minutes after that. The wait asks every 20 s for at most 25 minutes; the
 run's 60-minute limit covers that wait, its last look, the two downloads and mcp-publisher's own retry
 (the sum is in the comment above the job's `timeout-minutes`). Only a 404 and a transient answer (429,
-a 5xx, a request that fails or times out, or a body that does not arrive whole or is not npm's
-metadata) are waited on; a
+a 5xx, a request that fails or times out, or a body that does not arrive whole, is not npm's
+metadata, or is not the bytes npm's integrity names) are waited on; a
 different name, version or `mcpName`, or any other status, fails at once. Then the script reads the
 `server.json` packed in that tarball and checks that it lists exactly one package, of `registryType` `npm`
 and the identifier the package's name, under the package's `mcpName`. Only then does it write both
@@ -2346,7 +2347,8 @@ registry. Its `buildPermissions` (`internal/api/handlers/v0/auth/github_oidc.go`
 reads the `repository_owner` claim and nothing else: no repository, ref, environment or workflow
 condition, and no permission depends on the token's subject. The job runs `main`'s script and takes only
 data from the published package, not from any tag: the listing is the `server.json` packed in the npm
-tarball, so no tag can change what is listed. The `main` check in `publish-mcp.yml` guards the ref only,
+tarball, so no tag can change what is listed. Whoever can publish an npm version decides its listing text.
+The `main` check in `publish-mcp.yml` guards the ref only,
 as the release's check does. An environment limited to `main` on the
 job would not help either: OIDC holds no stored secret for an environment to keep, and the registry never asks
 which environment a token came from. Keeping the name to this pipeline needs a different verification,

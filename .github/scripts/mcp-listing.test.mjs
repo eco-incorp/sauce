@@ -5,7 +5,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -86,7 +94,7 @@ describe("the committed listing agrees with package.json", () => {
 });
 
 describe("the package ships its listing", () => {
-  it("lists server.json in files, so every release carries the listing it was reviewed with", () => {
+  it("lists server.json in files, so every release carries its own packed listing", () => {
     assert.ok(committedPackage.files.includes("server.json"));
   });
 });
@@ -583,6 +591,57 @@ describe("the listing is the one the published package carries", () => {
         /^@eco-incorp\/sauce@1\.3\.0 predates the registry listing: its tarball has no package\/server\.json$/,
       ),
     );
+    assert.deepEqual(sleeps, []);
+  });
+
+  // A directory with its package/ folder, removed when the suite ends.
+  const entryDir = () => {
+    const dir = mkdtempSync(join(tmpdir(), "mcp-listing-entry-"));
+    scratch.push(dir);
+    mkdirSync(join(dir, "package"));
+    return dir;
+  };
+  // A gzipped tarball of `members`, taken in the order given (`-C` changes directory between them).
+  const tarballOf = (members) =>
+    execFileSync("tar", ["-czf", "-", ...members], { maxBuffer: 2 ** 24 });
+  const notRegular = /^@eco-incorp\/sauce@1\.3\.0's package\/server\.json is not a regular file$/;
+
+  it("refuses two entries named package/server.json, though the first is the valid listing", async () => {
+    const valid = entryDir();
+    const empty = entryDir();
+    writeFileSync(join(valid, "package", "server.json"), JSON.stringify(committedServer));
+    writeFileSync(join(empty, "package", "server.json"), "");
+    const { answer, sleeps } = await fetched(
+      served(tarballOf(["-C", valid, "package/server.json", "-C", empty, "package/server.json"])),
+    );
+    assert.throws(
+      () => listingFromArchive(answer.archive, TARGET),
+      refused(
+        /^@eco-incorp\/sauce@1\.3\.0 has 2 entries named package\/server\.json; the listing must be one regular file$/,
+      ),
+    );
+    assert.deepEqual(sleeps, []);
+  });
+
+  it("refuses package/server.json as a hard link, though its target is a valid listing", async () => {
+    const dir = entryDir();
+    writeFileSync(join(dir, "package", "listing.json"), JSON.stringify(committedServer));
+    linkSync(join(dir, "package", "listing.json"), join(dir, "package", "server.json"));
+    const { answer, sleeps } = await fetched(
+      served(tarballOf(["-C", dir, "package/listing.json", "package/server.json"])),
+    );
+    assert.throws(() => listingFromArchive(answer.archive, TARGET), refused(notRegular));
+    assert.deepEqual(sleeps, []);
+  });
+
+  it("refuses package/server.json as a symbolic link, though its target is a valid listing", async () => {
+    const dir = entryDir();
+    writeFileSync(join(dir, "package", "listing.json"), JSON.stringify(committedServer));
+    symlinkSync("listing.json", join(dir, "package", "server.json"));
+    const { answer, sleeps } = await fetched(
+      served(tarballOf(["-C", dir, "package/listing.json", "package/server.json"])),
+    );
+    assert.throws(() => listingFromArchive(answer.archive, TARGET), refused(notRegular));
     assert.deepEqual(sleeps, []);
   });
 });
