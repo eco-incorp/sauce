@@ -20,6 +20,8 @@ name: Publish
 # the tag step failed) STOPS the plan. This is what ties a version to its commit, since npm records
 # no `gitHead` for this package: a fresh dispatch after a failed `release` job would otherwise
 # compute the same version from a newer commit and tag that commit, whatever its publish step did.
+# A tag npm lacks cannot be moved or deleted while the `v*` ruleset is on, admins included, so an admin
+# switches the rule off, deletes the tag and switches it back on. Releases stay stopped until then.
 #
 # After the plan: Checks and Lint gate the commit, `publish` builds and publishes to npm, and `release`
 # tags `vX.Y.Z` and creates the GitHub release, in that order. Then, if `publish_mcp` is ticked,

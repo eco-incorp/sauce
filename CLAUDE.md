@@ -2217,6 +2217,9 @@ reword future commits.
 
 **The plan is held to npm.** The baseline tag must be a version npm has, and the newest stable one.
 A tag npm lacks (pushed by hand) or a version npm has that no tag names stops the plan with an error.
+Such a tag cannot be moved or deleted while the `v*` ruleset is on (see Hardening below), admins included:
+an admin switches the rule off, deletes the tag and switches the rule back on, and releases stay stopped
+until then.
 npm records no `gitHead` for this package, so nothing else could tie a version to its commit: without
 this, a dispatch after a failed `release` job would compute the same version from a newer commit,
 skip the publish, and tag that commit, which the tarball does not contain.
@@ -2336,10 +2339,12 @@ carries the old one (a `v*` tag-push trigger and a dispatch with a typed `versio
 and `NPM_TOKEN` is an organisation secret granted to the repository, with no environment scoping it
 to a ref. What closes that is repository administration: an environment (`npm`) whose deployment
 branches are `main` only, holding the token instead of the organisation, referenced by `environment:`
-on the `publish` job and on `deprecate.yml`; and a tag ruleset on `refs/tags/v*`. A ruleset can stop a
-tag moving or being deleted. Whether it can also reserve creation for this workflow depends on its
-bypass list, because the release job creates the tag with `GITHUB_TOKEN`: check that before relying on
-it. Neither is set today.
+on the `publish` job and on `deprecate.yml`. That environment is not set. The tag ruleset is: since
+2026-12-23 a ruleset on `refs/tags/v*` restricts updates and deletions, with an empty bypass list, so no `v*`
+tag can be moved or deleted, admins included, until an admin switches the rule off. It does not restrict
+creation, which stays open to anyone with write access: the release job creates the tag with `GITHUB_TOKEN`,
+and other projects report that GitHub refuses that token's app on a ruleset's bypass list, so restricting
+creation would probably stop the release too. Try it on a throwaway pattern before relying on either.
 
 **The MCP listing is not narrowed by a branch or an environment.** The registry grants
 `io.github.<owner>/*` to any GitHub Actions workflow of that organisation that requests a token for the
