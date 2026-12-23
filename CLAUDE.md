@@ -2276,10 +2276,18 @@ be published again, so leave it off unless the release's listing was decided. Ti
 not wait for it. That job needs `actions: write` and nothing else: a `workflow_dispatch` that
 `GITHUB_TOKEN` creates always starts a run, and the run asks for its own OIDC token, so the listing uses
 no secret. If the start fails, the release stays green and the release run's summary carries a warning
-to start the listing by hand. The root package's `mcpName` ties the listing to the npm package. The
-listing run checks out the release's tag (`refs/tags/v<version>`) and reads `server.json` and
-`.github/scripts/mcp-listing.mjs` from it, never from `main`, so a retry of an old version cannot pick up
-a later listing; a wrong listing is fixed by the next release. The script checks that `server.json`
+to start the listing by hand. The registry accepts a listing's npm package only when that package's own
+`package.json` carries the listing's name as `mcpName`, so the listing cannot name a package that does not
+claim it. It does not stop another workflow of the organisation from listing a different npm package that
+copies that `mcpName` as a newer version: the registry's npm check (`internal/validators/registries/npm.go`
+in registry v1.8.41) only checks that the listed package carries the listing's name as its `mcpName`, and a
+published version cannot be replaced. The listing run runs `main`'s `.github/scripts/mcp-listing.mjs` and
+takes only data from the
+release's tag, `refs/tags/v<version>`: its `server.json` and `package.json`, as git stores them at the tag's
+commit. It refuses a tag whose commit is not on `main`, because no ruleset protects tags, so a tag is not a
+reviewed object and nothing from it runs. A retry of an old version therefore publishes that version's
+listing, and a fix to the script on `main` serves the retry too; a wrong listing is fixed by the next
+release. The script checks that `server.json`
 lists exactly one package, of `registryType` `npm` and the identifier the package's name, under the
 package's `mcpName`. It then waits for npm to serve that version's metadata and tarball, because npm
 accepts a publish before it serves it: for 1.3.0 the metadata came about eight minutes after the publish
@@ -2332,9 +2340,11 @@ it. Neither is set today.
 `io.github.<owner>/*` to any GitHub Actions workflow of that organisation that requests a token for the
 registry. Its `buildPermissions` (`internal/api/handlers/v0/auth/github_oidc.go` in registry v1.8.41)
 reads the `repository_owner` claim and nothing else: no repository, ref, environment or workflow
-condition, and no permission depends on the token's subject. So the `main` check in `publish-mcp.yml`
-guards that file only, as the release's check does, and an environment limited to `main` on the job
-would not help: OIDC holds no stored secret for an environment to keep, and the registry never asks
+condition, and no permission depends on the token's subject. The job runs `main`'s script and takes only
+data from the release's tag, and refuses a tag whose commit is not on `main`. No ruleset protects
+tags, so a tag is not a reviewed object, and that refusal is what keeps its content out. The `main` check in
+`publish-mcp.yml` guards the ref only, as the release's check does. An environment limited to `main` on the
+job would not help either: OIDC holds no stored secret for an environment to keep, and the registry never asks
 which environment a token came from. Keeping the name to this pipeline needs a different verification,
 such as a domain-verified namespace with a key only this pipeline holds.
 

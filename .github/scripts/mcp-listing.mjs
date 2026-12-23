@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 // Stamps the Sauce MCP server's registry listing (server.json) for one published npm version, once
-// npm serves that version. `publish-mcp.yml` runs it from the release's own tag, so the listing and
-// this script are the ones that were released. No dependencies and no secret.
+// npm serves that version. `publish-mcp.yml` runs it from main's checkout, so this script is main's.
+// The release's tag supplies data only: server.json and package.json, as git stores them at the tag's
+// commit, which must be on main. Nothing from a tag runs. A retry of an older version publishes that
+// version's listing, and a fix to this script on main serves the retry too. No dependencies, no secret.
 //
 //   node .github/scripts/mcp-listing.mjs --version X.Y.Z
 //
-// It reads package.json (`name`, `mcpName`) and server.json, and checks that the listing is exactly
-// one npm package, its identifier the package name, under `mcpName`. It then waits until npm serves
-// X.Y.Z's metadata and its tarball, checks that npm's answer names the same package, version and
-// mcpName, and only then writes both versions into server.json. Nothing else in the listing changes.
+// It reads the release's `name` and `mcpName` from its package.json and its server.json, both from the
+// tag (see releaseFiles), and checks that the listing is exactly one npm package, its identifier the
+// package name, under `mcpName`. It then waits until npm serves X.Y.Z's metadata and its tarball,
+// checks that npm's answer names the same package, version and mcpName, and only then writes both
+// versions into server.json. Nothing else in the listing changes.
 //
 // WAITING. npm accepts a publish before it serves it: for 1.3.0 the metadata appeared about eight
 // minutes after the publish and the tarball about three minutes after that. So npm is asked every
@@ -18,7 +21,8 @@
 // cannot change those.
 //
 // The fetch, the sleep and the clock are parameters, so the tests need neither network nor time.
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -76,6 +80,45 @@ export function stampListing(server, target, published) {
     ...server,
     version: target.version,
     packages: server.packages.map((pkg) => ({ ...pkg, version: target.version })),
+  };
+}
+
+// git with an argument array and no shell, on the clone the script runs from.
+function git(cwd, args) {
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
+
+/**
+ * The release's server.json and package.json, as git stores them at the commit `refs/tags/v<version>`
+ * names. The tag supplies data only. Its commit must be on the checked-out branch, main: no ruleset
+ * protects tags, so anyone who can push could tag an unreviewed commit, and its data would be read.
+ * A tag whose commit has no server.json predates the listing.
+ */
+export function releaseFiles(version, { cwd = process.cwd() } = {}) {
+  const ref = `refs/tags/v${version}`;
+  let commit;
+  try {
+    commit = git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).trim();
+  } catch (error) {
+    if (error.status !== 1) throw error;
+    throw new ListingError(`${ref} does not exist: tag the release before publishing its listing`);
+  }
+  try {
+    git(cwd, ["merge-base", "--is-ancestor", commit, "HEAD"]);
+  } catch (error) {
+    if (error.status !== 1) throw error;
+    throw new ListingError(
+      `${ref} is ${commit}, which is not on main. Refusing to read or publish its listing.`,
+    );
+  }
+  if (git(cwd, ["ls-tree", "--name-only", commit, "--", "server.json"]).trim() !== "server.json") {
+    throw new ListingError(
+      `${ref} (${commit}) has no server.json: it predates the registry listing`,
+    );
+  }
+  return {
+    server: JSON.parse(git(cwd, ["show", `${commit}:server.json`])),
+    pkg: JSON.parse(git(cwd, ["show", `${commit}:package.json`])),
   };
 }
 
@@ -186,8 +229,7 @@ async function main(argv) {
   if (!VERSION.test(version)) {
     throw new ListingError("usage: node .github/scripts/mcp-listing.mjs --version X.Y.Z");
   }
-  const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-  const server = JSON.parse(readFileSync("server.json", "utf8"));
+  const { server, pkg } = releaseFiles(version);
   const target = { name: pkg.name, version, mcpName: pkg.mcpName };
   checkListing(server, target);
   const published = await waitForNpm(target);

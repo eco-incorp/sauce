@@ -289,21 +289,27 @@ jobs:
           pnpm publish --access public --no-git-checks
 
   # Starts the MCP Registry listing (publish-mcp.yml) as a run of its own, once the release is complete
-  # and `publish_mcp` is ticked. A listing that fails therefore never turns this run red, and this run
-  # does not wait for the listing's up-to-25-minute wait for npm. `actions: write` is the only permission
-  # it needs: a workflow_dispatch that GITHUB_TOKEN creates always starts a run, and that run asks for its
-  # own OIDC token. A start that fails is reported as a warning in this run's summary.
+  # and `publish_mcp` is ticked. This run does not wait for the listing's up-to-25-minute wait for npm.
+  # Nothing that happens to the listing changes this run's result: the job is continue-on-error and its
+  # start step is bounded, so a hung call cannot hold the next release, which waits for this whole run.
+  # `actions: write` is the only permission it needs: a workflow_dispatch that GITHUB_TOKEN creates always
+  # starts a run, and that run asks for its own OIDC token. A start that fails or times out is reported as
+  # a warning in this run's summary.
   mcp-listing:
     name: Start the MCP listing
     needs: [plan, release]
     if: needs.plan.outputs.released == 'true' && !inputs.dry_run && inputs.publish_mcp
+    # The run passes when this job fails for any reason (for example, no runner is available).
+    continue-on-error: true
     runs-on: ubuntu-latest
     permissions:
       actions: write
     steps:
       - name: Start Publish to MCP Registry for this version
         id: start
-        # The release stays green when the start fails: the next step says what to do.
+        # The step is killed after 3 minutes, so a hung call cannot hold the job. The release stays green when
+        # the start fails or times out: the next step says what to do.
+        timeout-minutes: 3
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -312,7 +318,8 @@ jobs:
         run: gh workflow run publish-mcp.yml --ref main -f version="$VERSION"
 
       - name: Report a listing that did not start
-        if: steps.start.outcome == 'failure'
+        # Any start that did not succeed gets the warning: failed, or killed by its timeout.
+        if: steps.start.outcome != 'success'
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |

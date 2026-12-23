@@ -6,9 +6,12 @@ name: Publish to MCP Registry
 # with the exact npm version. CLAUDE.md, "Official MCP Registry", says what authorises it and how to
 # recover.
 #
-# THE LISTING IS THE RELEASE'S. The workflow checks out the release's tag, refs/tags/v<version>, and
-# reads server.json and .github/scripts/mcp-listing.mjs from it, never from main: a retry of an old
-# version cannot pick up a later listing. A wrong listing is fixed by the next release.
+# THE CODE IS MAIN'S, THE DATA IS THE RELEASE'S. The job checks out main, the run's own commit, and runs
+# main's .github/scripts/mcp-listing.mjs. The script reads the release's server.json and package.json from
+# its tag, refs/tags/v<version>, as git stores them at the tag's commit, and refuses a tag whose commit is
+# not on main. No ruleset protects tags, so a tag is not a reviewed object, and nothing from it runs. A
+# retry of an old version still publishes that version's listing, and a fix to the script on main serves
+# the retry too. A wrong listing is fixed by the next release.
 #
 # The branch check below is a convenience, not an access control: a dispatch on another branch runs
 # that branch's copy of this file. See "Hardening" in CLAUDE.md.
@@ -51,7 +54,7 @@ jobs:
       REF: ${{ github.ref }}
     steps:
       # Fails the job, visibly, off main and on a version that is not an exact X.Y.Z. It runs before
-      # the checkout, because the checkout names the tag from the version.
+      # the checkout, so a refused run fetches nothing.
       - name: Refuse a run off main, or a version that is not an exact X.Y.Z
         run: |
           set -euo pipefail
@@ -64,29 +67,24 @@ jobs:
             exit 1
           }
 
-      # The release's own tag, which the release job created before this runs (or which a retry
-      # names). The version was checked above.
+      # main, the run's own commit, with the full history and every tag: the listing script reads the
+      # release's tag from them, and refuses one whose commit is not on main. The version was checked above.
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/v${{ inputs.version }}
-          # Nothing after this step uses git, and the job runs a downloaded binary, so the token stays out
-          # of the clone's config.
+          fetch-depth: 0
+          # The script's git commands only read this clone, which needs no credential, and the job runs a
+          # downloaded binary, so the token stays out of the clone's config.
           persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
           node-version: 24
 
-      # Refuses a tag that predates the listing, then reads the listing, checks it against the package,
-      # waits for npm to serve the version and stamps both versions into server.json.
+      # Reads the release's server.json and package.json from its tag. It refuses a tag whose commit is not
+      # on main, and a tag with no server.json (one that predates the listing). It then checks the listing
+      # against the package, waits for npm to serve the version and stamps both versions into server.json.
       - name: Read the listing, wait for npm and stamp it
-        run: |
-          set -euo pipefail
-          test -f .github/scripts/mcp-listing.mjs || {
-            echo "::error::$VERSION has no .github/scripts/mcp-listing.mjs at its tag: it predates the registry listing and cannot be published to it"
-            exit 1
-          }
-          node .github/scripts/mcp-listing.mjs --version "$VERSION"
+        run: node .github/scripts/mcp-listing.mjs --version "$VERSION"
 
       - name: Install cosign
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2

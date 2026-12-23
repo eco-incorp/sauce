@@ -2,12 +2,20 @@
 // no secret: npm is a fake `fetch` that answers from a script, and time is a counter that the fake
 // `sleep` advances. The expected values are written out, not derived from the code under test.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, it } from "node:test";
-import { checkListing, stampListing, waitForNpm } from "./mcp-listing.mjs";
+import { after, describe, it } from "node:test";
+import {
+  ListingError,
+  checkListing,
+  releaseFiles,
+  stampListing,
+  waitForNpm,
+} from "./mcp-listing.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const committedServer = JSON.parse(readFileSync(join(root, "server.json"), "utf8"));
@@ -270,6 +278,100 @@ function fakeClock() {
     sleeps,
   };
 }
+
+describe("the release's data comes from its tag, which must be on main", () => {
+  const dirs = [];
+  after(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+  // A scratch repository whose branch is main. `commit` writes the files and commits them on the
+  // checked-out branch. Scratch repositories keep these cases held to real git, as release-version's are.
+  function repo() {
+    const cwd = mkdtempSync(join(tmpdir(), "mcp-listing-"));
+    dirs.push(cwd);
+    const git = (...args) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+        cwd,
+        encoding: "utf8",
+      }).trim();
+    git("init", "-q", "-b", "main");
+    return {
+      cwd,
+      git,
+      commit(files) {
+        for (const [name, text] of Object.entries(files)) writeFileSync(join(cwd, name), text);
+        git("add", "-A");
+        git("commit", "-q", "-m", "release");
+      },
+    };
+  }
+
+  // What a release of `version` commits, and what releaseFiles must return for that commit.
+  const release = (version) => {
+    const pkg = { name: "@eco-incorp/sauce", version, mcpName: "io.github.eco-incorp/sauce" };
+    const server = {
+      name: "io.github.eco-incorp/sauce",
+      version,
+      packages: [{ registryType: "npm", identifier: "@eco-incorp/sauce", version }],
+    };
+    return {
+      files: { "package.json": JSON.stringify(pkg), "server.json": JSON.stringify(server) },
+      pkg,
+      server,
+    };
+  };
+
+  const refused = (message) => (error) =>
+    error instanceof ListingError && message.test(error.message);
+
+  it("reads the tag's server.json and package.json, not the working tree", () => {
+    const r = repo();
+    const v = release("1.3.0");
+    r.commit(v.files);
+    r.git("tag", "v1.3.0");
+    writeFileSync(join(r.cwd, "server.json"), JSON.stringify({ name: "io.github.other/sauce" }));
+    assert.deepEqual(releaseFiles("1.3.0", { cwd: r.cwd }), { server: v.server, pkg: v.pkg });
+  });
+
+  it("reads an annotated tag by the commit it points at", () => {
+    const r = repo();
+    const v = release("1.3.0");
+    r.commit(v.files);
+    r.git("tag", "-a", "v1.3.0", "-m", "release 1.3.0");
+    assert.deepEqual(releaseFiles("1.3.0", { cwd: r.cwd }), { server: v.server, pkg: v.pkg });
+  });
+
+  it("reads an older tag after main has moved on, so a retry publishes that release's listing", () => {
+    const r = repo();
+    const old = release("1.2.0");
+    r.commit(old.files);
+    r.git("tag", "v1.2.0");
+    r.commit(release("1.3.0").files);
+    assert.deepEqual(releaseFiles("1.2.0", { cwd: r.cwd }), { server: old.server, pkg: old.pkg });
+  });
+
+  it("refuses a tag whose commit is not on main", () => {
+    const r = repo();
+    r.commit(release("1.2.0").files);
+    r.git("checkout", "-q", "-b", "side");
+    r.commit(release("1.3.0").files);
+    r.git("tag", "v1.3.0");
+    r.git("checkout", "-q", "main");
+    assert.throws(() => releaseFiles("1.3.0", { cwd: r.cwd }), refused(/is not on main/));
+  });
+
+  it("refuses a version whose tag does not exist", () => {
+    const r = repo();
+    r.commit(release("1.3.0").files);
+    assert.throws(() => releaseFiles("1.3.0", { cwd: r.cwd }), refused(/does not exist/));
+  });
+
+  it("refuses a tag whose commit has no server.json, because it predates the listing", () => {
+    const r = repo();
+    r.commit({ "package.json": JSON.stringify({ name: "@eco-incorp/sauce", version: "1.1.0" }) });
+    r.git("tag", "v1.1.0");
+    assert.throws(() => releaseFiles("1.1.0", { cwd: r.cwd }), refused(/has no server\.json/));
+  });
+});
 
 describe("waiting for npm", () => {
   const wait = (npm, clock, options = {}) =>
