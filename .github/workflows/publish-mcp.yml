@@ -6,12 +6,16 @@ name: Publish to MCP Registry
 # with the exact npm version. CLAUDE.md, "Official MCP Registry", says what authorises it and how to
 # recover.
 #
-# THE CODE IS MAIN'S, THE DATA IS THE RELEASE'S. The job checks out main, the run's own commit, and runs
-# main's .github/scripts/mcp-listing.mjs. The script reads the release's server.json and package.json from
-# its tag, refs/tags/v<version>, as git stores them at the tag's commit, and refuses a tag whose commit is
-# not on main. No ruleset protects tags, so a tag is not a reviewed object, and nothing from it runs. A
-# retry of an old version still publishes that version's listing, and a fix to the script on main serves
-# the retry too. A wrong listing is fixed by the next release.
+# THE CODE IS MAIN'S, THE DATA IS THE PUBLISHED PACKAGE'S. The job checks out main, the run's own commit,
+# and runs main's .github/scripts/mcp-listing.mjs. The script takes the listing from the npm tarball of
+# the version: the server.json packed in it, held to npm's sha512 integrity for that tarball. Its name and
+# mcpName come from main's package.json, and the published version must carry that mcpName. No git tag is
+# read, so nothing the listing says can come from a tag, and a retry of an old version publishes that
+# version's own listing. A wrong listing is fixed by the next release.
+#
+# RERUN OR DISPATCH. "Re-run failed jobs" keeps the run's commit, so it runs the script and this workflow
+# as they were when the run started: use it for a failure that was transient. After a fix on main, dispatch
+# Publish to MCP Registry on main with the same version, which takes main's copies.
 #
 # The branch check below is a convenience, not an access control: a dispatch on another branch runs
 # that branch's copy of this file. See "Hardening" in CLAUDE.md.
@@ -20,18 +24,19 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Exact version already published to npm (its release tag must exist)"
+        description: "Exact version already published to npm"
         required: true
         type: string
 
 permissions:
   contents: read
 
-# The group names the version, so runs of different versions never cancel each other. Runs of one
-# version queue behind the running one (cancel-in-progress is false), and a newer queued run replaces
-# an older queued one; the replacement does the same work, so the listing is not lost.
+# The group names the ref and the version. Runs of one version on one ref queue behind the running one
+# (cancel-in-progress is false), and a newer queued run replaces an older queued one: the replacement does
+# the same work, so the listing is not lost. A run from another ref is in another group, so it cannot
+# replace a waiting run from main.
 concurrency:
-  group: publish-mcp-${{ inputs.version }}
+  group: publish-mcp-${{ github.ref }}-${{ inputs.version }}
   cancel-in-progress: false
 
 jobs:
@@ -67,23 +72,21 @@ jobs:
             exit 1
           }
 
-      # main, the run's own commit, with the full history and every tag: the listing script reads the
-      # release's tag from them, and refuses one whose commit is not on main. The version was checked above.
+      # main, the run's own commit. The script and the package.json it reads are main's, and it reads no
+      # git history, so the checkout is shallow.
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-          # The script's git commands only read this clone, which needs no credential, and the job runs a
-          # downloaded binary, so the token stays out of the clone's config.
+          # The job runs a downloaded binary, so the token stays out of the clone's config.
           persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
           node-version: 24
 
-      # Reads the release's server.json and package.json from its tag. It refuses a tag whose commit is not
-      # on main, and a tag with no server.json (one that predates the listing). It then checks the listing
-      # against the package, waits for npm to serve the version and stamps both versions into server.json.
-      - name: Read the listing, wait for npm and stamp it
+      # Takes the name and mcpName from main's package.json, waits for npm to serve the version and its
+      # tarball, then reads the listing packed in that tarball, checks it, and stamps both versions into
+      # server.json.
+      - name: Wait for npm, read and check the packed listing, then stamp it
         run: node .github/scripts/mcp-listing.mjs --version "$VERSION"
 
       - name: Install cosign

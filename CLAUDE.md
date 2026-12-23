@@ -2281,23 +2281,25 @@ to start the listing by hand. The registry accepts a listing's npm package only 
 claim it. It does not stop another workflow of the organisation from listing a different npm package that
 copies that `mcpName` as a newer version: the registry's npm check (`internal/validators/registries/npm.go`
 in registry v1.8.41) only checks that the listed package carries the listing's name as its `mcpName`, and a
-published version cannot be replaced. The listing run runs `main`'s `.github/scripts/mcp-listing.mjs` and
-takes only data from the
-release's tag, `refs/tags/v<version>`: its `server.json` and `package.json`, as git stores them at the tag's
-commit. It refuses a tag whose commit is not on `main`, because no ruleset protects tags, so a tag is not a
-reviewed object and nothing from it runs. A retry of an old version therefore publishes that version's
-listing, and a fix to the script on `main` serves the retry too; a wrong listing is fixed by the next
-release. The script checks that `server.json`
-lists exactly one package, of `registryType` `npm` and the identifier the package's name, under the
-package's `mcpName`. It then waits for npm to serve that version's metadata and tarball, because npm
+published version cannot be replaced. The listing run runs `main`'s `.github/scripts/mcp-listing.mjs`,
+and the listing it publishes is the `server.json` packed in the npm tarball of the version, the bytes npm
+served, held to npm's `sha512` integrity for them. A release therefore carries its own reviewed listing,
+and no git tag is read: a tag cannot change what is listed. The name and `mcpName` come from `main`'s
+`package.json`. A retry of an old version publishes that version's packed listing; a fix to the script on
+`main` reaches a retry only through a new dispatch, since a rerun keeps its commit. A wrong listing is fixed
+by the next release. The packed file keeps the placeholder version `1.0.0` that the committed file has,
+because only the listing run stamps it. The script first waits for npm to serve that version's metadata
+and tarball, checking on the way their name, version, `mcpName` and the tarball's integrity, because npm
 accepts a publish before it serves it: for 1.3.0 the metadata came about eight minutes after the publish
 and the tarball about three minutes after that. The wait asks every 20 s for at most 25 minutes; the
 run's 60-minute limit covers that wait, its last look, the two downloads and mcp-publisher's own retry
 (the sum is in the comment above the job's `timeout-minutes`). Only a 404 and a transient answer (429,
 a 5xx, a request that fails or times out, or a body that does not arrive whole or is not npm's
 metadata) are waited on; a
-different name, version or `mcpName`, or any other status, fails at once. Only
-then does the script write both versions into `server.json`. `mcp-publisher` is pinned by version and by
+different name, version or `mcpName`, or any other status, fails at once. Then the script reads the
+`server.json` packed in that tarball and checks that it lists exactly one package, of `registryType` `npm`
+and the identifier the package's name, under the package's `mcpName`. Only then does it write both
+versions into `server.json`. `mcp-publisher` is pinned by version and by
 the SHA-256 of its archive, checked before its Sigstore bundle and before extraction: the bundle shows
 who built the release, not which bytes.
 
@@ -2309,9 +2311,11 @@ runs `mcp-listing.test.mjs` on every pull request, which checks the committed `s
 offline). The registry's `validate` posts to its live service, so only the listing run calls it.
 
 **Recovery of the listing.** A listing run that fails leaves the release complete: npm has the version,
-and the tag exists. Re-run that run ("Re-run failed jobs") when it can be re-run. Otherwise, or when the
+and the tag exists. For a transient failure, re-run that run ("Re-run failed jobs"). A rerun keeps the
+commit it started from, so it runs the script and the workflow as they were, and a fix merged to `main`
+reaches it only through a new dispatch. After a fix on `main`, when the run cannot be re-run, or when the
 start itself failed (the warning in the release run's summary), dispatch **Publish to MCP Registry** on
-`main` with the exact npm version; the release's tag must exist. An npm version without `mcpName` is
+`main` with the exact npm version. An npm version without `mcpName` is
 refused, so the metadata change has to be in a release first. A retry after the registry accepted the
 version, but the listing run lost its answer, is refused as a duplicate while the listing is live (the
 publisher's message offers `--skip-existing`, which this workflow does not use). To tell, read the
@@ -2341,9 +2345,9 @@ it. Neither is set today.
 registry. Its `buildPermissions` (`internal/api/handlers/v0/auth/github_oidc.go` in registry v1.8.41)
 reads the `repository_owner` claim and nothing else: no repository, ref, environment or workflow
 condition, and no permission depends on the token's subject. The job runs `main`'s script and takes only
-data from the release's tag, and refuses a tag whose commit is not on `main`. No ruleset protects
-tags, so a tag is not a reviewed object, and that refusal is what keeps its content out. The `main` check in
-`publish-mcp.yml` guards the ref only, as the release's check does. An environment limited to `main` on the
+data from the published package, not from any tag: the listing is the `server.json` packed in the npm
+tarball, so no tag can change what is listed. The `main` check in `publish-mcp.yml` guards the ref only,
+as the release's check does. An environment limited to `main` on the
 job would not help either: OIDC holds no stored secret for an environment to keep, and the registry never asks
 which environment a token came from. Keeping the name to this pipeline needs a different verification,
 such as a domain-verified namespace with a key only this pipeline holds.

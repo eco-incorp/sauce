@@ -1,9 +1,11 @@
 // Run with `node --test .github/scripts/mcp-listing.test.mjs` (CI's `checks` job does). No network and
 // no secret: npm is a fake `fetch` that answers from a script, and time is a counter that the fake
-// `sleep` advances. The expected values are written out, not derived from the code under test.
+// `sleep` advances. Tarballs are built here with tar, as npm serves them. The expected values are
+// written out, not derived from the code under test.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +14,7 @@ import { after, describe, it } from "node:test";
 import {
   ListingError,
   checkListing,
-  releaseFiles,
+  listingFromArchive,
   stampListing,
   waitForNpm,
 } from "./mcp-listing.mjs";
@@ -36,12 +38,34 @@ const TARGET = {
   version: "1.3.0",
   mcpName: "io.github.eco-incorp/sauce",
 };
+const TARBALL = "https://registry.npmjs.org/@eco-incorp/sauce/-/sauce-1.3.0.tgz";
 
+// The directories the tarballs are built in, removed when the suite ends.
+const scratch = [];
+after(() => scratch.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+// A package's tarball as npm serves it: its files under `package/`, gzipped, made by tar.
+function packageTarball(files) {
+  const dir = mkdtempSync(join(tmpdir(), "mcp-listing-pack-"));
+  scratch.push(dir);
+  mkdirSync(join(dir, "package"));
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, "package", name), text);
+  return execFileSync("tar", ["-czf", "-", "-C", dir, "package"], { maxBuffer: 2 ** 24 });
+}
+
+// The published package: the committed one, as its own tarball.
+const ARCHIVE = packageTarball({
+  "package.json": JSON.stringify(committedPackage),
+  "server.json": JSON.stringify(committedServer),
+});
+const integrityOf = (bytes) => `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+
+// npm's answer for 1.3.0, with the integrity of ARCHIVE.
 const published = (overrides = {}) => ({
   name: "@eco-incorp/sauce",
   version: "1.3.0",
   mcpName: "io.github.eco-incorp/sauce",
-  dist: { tarball: "https://registry.npmjs.org/@eco-incorp/sauce/-/sauce-1.3.0.tgz" },
+  dist: { tarball: TARBALL, integrity: integrityOf(ARCHIVE) },
   ...overrides,
 });
 
@@ -58,6 +82,12 @@ describe("the committed listing agrees with package.json", () => {
       name: committedPackage.name,
       mcpName: committedPackage.mcpName,
     });
+  });
+});
+
+describe("the package ships its listing", () => {
+  it("lists server.json in files, so every release carries the listing it was reviewed with", () => {
+    assert.ok(committedPackage.files.includes("server.json"));
   });
 });
 
@@ -224,7 +254,8 @@ const reply = (status) => () => new Response("", { status });
 const dropped = () => {
   throw new TypeError("fetch failed");
 };
-const tarballServed = () => new Response(new Uint8Array(8), { status: 200 });
+const archiveServed = (bytes) => () => new Response(bytes, { status: 200 });
+const tarballServed = archiveServed(ARCHIVE);
 // A body that breaks off after four bytes, as a dropped connection does.
 const brokenOff = () =>
   new Response(
@@ -279,100 +310,6 @@ function fakeClock() {
   };
 }
 
-describe("the release's data comes from its tag, which must be on main", () => {
-  const dirs = [];
-  after(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
-
-  // A scratch repository whose branch is main. `commit` writes the files and commits them on the
-  // checked-out branch. Scratch repositories keep these cases held to real git, as release-version's are.
-  function repo() {
-    const cwd = mkdtempSync(join(tmpdir(), "mcp-listing-"));
-    dirs.push(cwd);
-    const git = (...args) =>
-      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
-        cwd,
-        encoding: "utf8",
-      }).trim();
-    git("init", "-q", "-b", "main");
-    return {
-      cwd,
-      git,
-      commit(files) {
-        for (const [name, text] of Object.entries(files)) writeFileSync(join(cwd, name), text);
-        git("add", "-A");
-        git("commit", "-q", "-m", "release");
-      },
-    };
-  }
-
-  // What a release of `version` commits, and what releaseFiles must return for that commit.
-  const release = (version) => {
-    const pkg = { name: "@eco-incorp/sauce", version, mcpName: "io.github.eco-incorp/sauce" };
-    const server = {
-      name: "io.github.eco-incorp/sauce",
-      version,
-      packages: [{ registryType: "npm", identifier: "@eco-incorp/sauce", version }],
-    };
-    return {
-      files: { "package.json": JSON.stringify(pkg), "server.json": JSON.stringify(server) },
-      pkg,
-      server,
-    };
-  };
-
-  const refused = (message) => (error) =>
-    error instanceof ListingError && message.test(error.message);
-
-  it("reads the tag's server.json and package.json, not the working tree", () => {
-    const r = repo();
-    const v = release("1.3.0");
-    r.commit(v.files);
-    r.git("tag", "v1.3.0");
-    writeFileSync(join(r.cwd, "server.json"), JSON.stringify({ name: "io.github.other/sauce" }));
-    assert.deepEqual(releaseFiles("1.3.0", { cwd: r.cwd }), { server: v.server, pkg: v.pkg });
-  });
-
-  it("reads an annotated tag by the commit it points at", () => {
-    const r = repo();
-    const v = release("1.3.0");
-    r.commit(v.files);
-    r.git("tag", "-a", "v1.3.0", "-m", "release 1.3.0");
-    assert.deepEqual(releaseFiles("1.3.0", { cwd: r.cwd }), { server: v.server, pkg: v.pkg });
-  });
-
-  it("reads an older tag after main has moved on, so a retry publishes that release's listing", () => {
-    const r = repo();
-    const old = release("1.2.0");
-    r.commit(old.files);
-    r.git("tag", "v1.2.0");
-    r.commit(release("1.3.0").files);
-    assert.deepEqual(releaseFiles("1.2.0", { cwd: r.cwd }), { server: old.server, pkg: old.pkg });
-  });
-
-  it("refuses a tag whose commit is not on main", () => {
-    const r = repo();
-    r.commit(release("1.2.0").files);
-    r.git("checkout", "-q", "-b", "side");
-    r.commit(release("1.3.0").files);
-    r.git("tag", "v1.3.0");
-    r.git("checkout", "-q", "main");
-    assert.throws(() => releaseFiles("1.3.0", { cwd: r.cwd }), refused(/is not on main/));
-  });
-
-  it("refuses a version whose tag does not exist", () => {
-    const r = repo();
-    r.commit(release("1.3.0").files);
-    assert.throws(() => releaseFiles("1.3.0", { cwd: r.cwd }), refused(/does not exist/));
-  });
-
-  it("refuses a tag whose commit has no server.json, because it predates the listing", () => {
-    const r = repo();
-    r.commit({ "package.json": JSON.stringify({ name: "@eco-incorp/sauce", version: "1.1.0" }) });
-    r.git("tag", "v1.1.0");
-    assert.throws(() => releaseFiles("1.1.0", { cwd: r.cwd }), refused(/has no server\.json/));
-  });
-});
-
 describe("waiting for npm", () => {
   const wait = (npm, clock, options = {}) =>
     waitForNpm(TARGET, {
@@ -383,11 +320,12 @@ describe("waiting for npm", () => {
       ...options,
     });
 
-  it("returns at once when npm serves the metadata and the tarball", async () => {
+  it("returns at once with npm's metadata and the tarball's bytes", async () => {
     const npm = fakeNpm({ metadata: [serve(published())], tarball: [tarballServed] });
     const clock = fakeClock();
     const answer = await wait(npm, clock);
-    assert.equal(answer.version, "1.3.0");
+    assert.equal(answer.published.version, "1.3.0");
+    assert.ok(answer.archive.equals(ARCHIVE));
     assert.deepEqual(clock.sleeps, []);
     assert.equal(npm.urls.length, 2);
   });
@@ -421,7 +359,21 @@ describe("waiting for npm", () => {
     const npm = fakeNpm({ metadata: [serve(published())], tarball: [brokenOff, tarballServed] });
     const clock = fakeClock();
     const answer = await wait(npm, clock);
-    assert.equal(answer.version, "1.3.0");
+    assert.ok(answer.archive.equals(ARCHIVE));
+    assert.deepEqual(clock.sleeps, [20_000]);
+    assert.equal(npm.urls.length, 4);
+  });
+
+  it("waits through a tarball that is not the one npm's integrity names, then takes the right one", async () => {
+    const corrupted = Buffer.from(ARCHIVE);
+    corrupted[corrupted.length - 1] ^= 1;
+    const npm = fakeNpm({
+      metadata: [serve(published())],
+      tarball: [archiveServed(corrupted), tarballServed],
+    });
+    const clock = fakeClock();
+    const answer = await wait(npm, clock);
+    assert.ok(answer.archive.equals(ARCHIVE));
     assert.deepEqual(clock.sleeps, [20_000]);
     assert.equal(npm.urls.length, 4);
   });
@@ -531,5 +483,106 @@ describe("waiting for npm", () => {
     const clock = fakeClock();
     await assert.rejects(wait(npm, clock), /npm answered HTTP 403/);
     assert.deepEqual(clock.sleeps, []);
+  });
+
+  it("fails at once when npm gives no sha512 integrity for the tarball", async () => {
+    const withoutSha512 = [
+      published({ dist: { tarball: TARBALL } }),
+      published({ dist: { tarball: TARBALL, integrity: "sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA=" } }),
+    ];
+    for (const body of withoutSha512) {
+      const npm = fakeNpm({ metadata: [serve(body)], tarball: [tarballServed] });
+      const clock = fakeClock();
+      await assert.rejects(wait(npm, clock), /has no sha512 integrity/);
+      assert.deepEqual(clock.sleeps, []);
+      assert.equal(npm.urls.length, 1);
+    }
+  });
+});
+
+describe("the listing is the one the published package carries", () => {
+  const refused = (message) => (error) =>
+    error instanceof ListingError && message.test(error.message);
+
+  // npm serving `archive` for 1.3.0, with the integrity its bytes have.
+  const served = (archive) =>
+    fakeNpm({
+      metadata: [serve(published({ dist: { tarball: TARBALL, integrity: integrityOf(archive) } }))],
+      tarball: [archiveServed(archive)],
+    });
+  // What a run gets from npm, and how many pauses it took to get it.
+  const fetched = async (npm) => {
+    const clock = fakeClock();
+    const answer = await waitForNpm(TARGET, {
+      fetch: npm.fetch,
+      sleep: clock.sleep,
+      now: clock.now,
+      log: () => {},
+    });
+    return { answer, sleeps: clock.sleeps };
+  };
+
+  it("two packages with one name, version and mcpName each give their own listing, the packed file with both versions set", async () => {
+    for (const description of ["The first listing", "The second listing"]) {
+      const packed = { ...structuredClone(committedServer), description };
+      const { answer } = await fetched(
+        served(packageTarball({ "server.json": JSON.stringify(packed) })),
+      );
+      assert.deepEqual(
+        stampListing(listingFromArchive(answer.archive, TARGET), TARGET, answer.published),
+        {
+          ...packed,
+          version: "1.3.0",
+          packages: [{ ...packed.packages[0], version: "1.3.0" }],
+        },
+      );
+    }
+  });
+
+  it("refuses a packed listing that names another server, at once", async () => {
+    const packed = { ...structuredClone(committedServer), name: "io.github.other/sauce" };
+    const { answer, sleeps } = await fetched(
+      served(packageTarball({ "server.json": JSON.stringify(packed) })),
+    );
+    assert.throws(() => listingFromArchive(answer.archive, TARGET), {
+      message:
+        "server.json is named io.github.other/sauce, not package.json's mcpName io.github.eco-incorp/sauce",
+    });
+    assert.deepEqual(sleeps, []);
+  });
+
+  it("refuses a packed listing that lists a second package, another registry or another identifier, at once", async () => {
+    const cases = [
+      [
+        (s) => s.packages.push({ ...s.packages[0] }),
+        "server.json must list exactly one package, found 2",
+      ],
+      [(s) => (s.packages[0].registryType = "pypi"), "server.json's package is pypi, not npm"],
+      [
+        (s) => (s.packages[0].identifier = "@eco-incorp/other"),
+        "server.json's package is @eco-incorp/other, not @eco-incorp/sauce",
+      ],
+    ];
+    for (const [edit, message] of cases) {
+      const packed = listing(edit);
+      const { answer, sleeps } = await fetched(
+        served(packageTarball({ "server.json": JSON.stringify(packed) })),
+      );
+      assert.throws(() => listingFromArchive(answer.archive, TARGET), { message });
+      assert.deepEqual(sleeps, []);
+    }
+  });
+
+  it("refuses a package whose tarball has no server.json, because it predates the listing", async () => {
+    const { answer, sleeps } = await fetched(
+      served(packageTarball({ "package.json": JSON.stringify(committedPackage) })),
+    );
+    assert.throws(
+      () => listingFromArchive(answer.archive, TARGET),
+      refused(
+        /^@eco-incorp\/sauce@1\.3\.0 predates the registry listing: its tarball has no package\/server\.json$/,
+      ),
+    );
+    assert.deepEqual(sleeps, []);
   });
 });
