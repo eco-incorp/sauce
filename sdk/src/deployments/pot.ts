@@ -187,8 +187,10 @@ export const v12DefaultPotFamily = (): PotFamily =>
   v12PotFamilies().find((family) => family.sets[0] === v12ReleaseSet())!;
 
 /**
- * The engine of the family's first set: every Pot of a CREATE2 family, and a dynamic Pot of a CREATE3
- * family. A fixed-Router or Shared Pot of a CREATE3 family runs on `potEngineOf`'s.
+ * The engine every Pot of `family` cooks on: the family's first set's. A CREATE3 family's first set is
+ * the installed release's, so every Pot of the current Kitchen family (dynamic, fixed-Router and
+ * Shared, whichever Router it was minted with) cooks on the installed engine; a CREATE2 family (up to
+ * kitchen-evm 1.3.0) keeps its own release's.
  */
 export function potFamilyEngine(family: PotFamily): Address {
   const engine = family.sets[0]!["v12-evm"].engine;
@@ -202,11 +204,13 @@ export function potFamilyEngine(family: PotFamily): Address {
 }
 
 /**
- * The release set the SDK uses for a Pot of `family` and `kind`. For a fixed-Router or Shared Pot
- * of a CREATE3 family, the SDK keeps using the newest release set that pins the Pot's on-chain
- * `router()`, even if a newer engine also accepts its provenance. An unknown or omitted Router
- * returns `undefined`. Any other Pot uses the family's first set: the installed one for the default
- * family.
+ * The release that minted a Pot of `family` and `kind`, for its record: the set whose Kitchen
+ * placed it. For a fixed-Router or Shared Pot of a CREATE3 family that is the newest set that
+ * pins the Pot's on-chain `router()`, the Router it was minted with; an unknown or omitted
+ * Router returns `undefined`. For any other Pot (a private one, or one of a CREATE2 family)
+ * nothing on chain tells which release of the family minted it, so it returns the family's
+ * first set, the installed one for the default family. It never names the engine a Pot cooks
+ * on ({@link potFamilyEngine}).
  */
 export function potReleaseSet(
   family: PotFamily,
@@ -221,27 +225,6 @@ export function potReleaseSet(
 
     return fixed !== undefined && getAddress(fixed) === getAddress(router);
   });
-}
-
-/**
- * The engine of `potReleaseSet`'s set. Throws, naming the Router, for a fixed-Router or Shared Pot
- * of a CREATE3 family whose Router no set fixes (or that was not read): a dynamic Pot and a CREATE2
- * Pot have no Router to refuse.
- */
-export function potEngineOf(family: PotFamily, kind: PotKind, router?: Address): Address {
-  const set = potReleaseSet(family, kind, router);
-  if (set === undefined) {
-    throw new Error(
-      `the ${kind} Pot's Router ${router ?? "(unread)"} is fixed at mint, and no release this SDK ` +
-        "knows built an engine for it: no engine this SDK names can cook it",
-    );
-  }
-  const engine = set["v12-evm"].engine;
-  if (engine === null) {
-    throw new Error(`internal: kitchen-evm ${set["kitchen-evm"].version} has no released engine`);
-  }
-
-  return getAddress(engine);
 }
 
 /** Whether a family's engine runs `compiler`'s output (default: this SDK's). */

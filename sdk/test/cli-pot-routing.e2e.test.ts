@@ -486,14 +486,13 @@ if (!hasLegacyArtifacts("evm", "1.4.0") && process.env.CI) {
 const describeSwitched = hasLegacyArtifacts("evm", "1.4.0") ? describeEvm : describe.skip;
 
 describeSwitched(
-  "a fixed-Router or Shared Pot minted before the Router switch cooks on engine 1.4.0",
+  "a fixed-Router or Shared Pot minted before the Router switch cooks on the installed engine",
   () => {
-    // The release the chain ran before its switch, and the one it runs now: each Router has the engine
-    // built for it, and a fixed-Router or Shared Pot cooks only on the engine of the Router it has.
+    // The release the chain ran before its switch, and the one it runs now: a Pot minted on either
+    // Router cooks on the installed engine, whichever Router it has.
     const earlier = v12ReleaseSet("2.6.3");
     const R1 = getAddress(earlier["kitchen-evm"].fixedRouter!);
     const R2 = getAddress(v12ReleaseSet()["kitchen-evm"].fixedRouter!);
-    const E1 = getAddress(earlier["v12-evm"].engine!);
     const E2 = getAddress(v12EngineAddress());
     let local: LocalChain;
     let work: string;
@@ -541,7 +540,7 @@ describeSwitched(
       ).toBe(R2);
     });
 
-    it("simulates and plans a cook on a Pot of the old Router on engine 1.4.0, and says why", async () => {
+    it("simulates and plans a cook on a Pot of the old Router on the installed engine, saying nothing of its Router", async () => {
       const pot = local.legacy!.fixedPot!;
       const simulated = await sauce(
         "simulate",
@@ -555,16 +554,14 @@ describeSwitched(
       );
       expect(jsonOf(simulated)).toMatchObject({ ok: true, returned: "7" });
       for (const run of [simulated, (await txOn(pot)).run]) {
-        expect(run.stderr).toContain(
-          `Pot ${pot} is a fixed-Router Pot whose Router, ${R1}, was fixed when it was minted`,
-        );
-        expect(run.stderr).toContain(`runs only on the engine built for that Router, ${E1}`);
+        expect(run.stderr).not.toContain("was fixed when it was minted");
+        expect(run.stderr).not.toContain("runs only on the engine built");
       }
-      expect((await txOn(pot)).engine).toBe(E1);
+      expect((await txOn(pot)).engine).toBe(E2);
       // A Shared Pot minted before the switch is the same.
       const shared = await txOn(local.legacy!.sharedPot!);
-      expect(shared.engine).toBe(E1);
-      expect(shared.run.stderr).toContain("is a Shared Pot whose Router");
+      expect(shared.engine).toBe(E2);
+      expect(shared.run.stderr).not.toContain("is a Shared Pot whose Router");
     }, 180_000);
 
     it("a Pot minted after the switch names the installed engine, with no such note", async () => {
@@ -591,7 +588,7 @@ describeSwitched(
       expect((await txOn(local.legacy!.pot)).engine).toBe(E2);
     }, 180_000);
 
-    it("imports a Pot with the engine its Router needs, and offline the record decides only for it", async () => {
+    it("imports a Pot with the installed engine, and offline the record decides nothing of its engine", async () => {
       const pot = local.legacy!.fixedPot!;
       const recorded = join(work, "recorded");
       const imported = await sauceWith(
@@ -604,7 +601,7 @@ describeSwitched(
         expect.objectContaining({
           pot,
           kind: "private-fixed-router",
-          engine: E1,
+          engine: E2,
           release: {
             compiler: sdkCompilerVersion(),
             "v12-evm": "1.4.0",
@@ -619,15 +616,14 @@ describeSwitched(
         );
       const known = await offline(recorded);
       expect(known.code).toBe(0);
-      expect(engineOf((JSON.parse(known.stdout) as Tx).data)).toBe(E1);
-      // No record: the installed engine, which a Pot of the old Router would refuse, and the note
-      // says so.
+      expect(engineOf((JSON.parse(known.stdout) as Tx).data)).toBe(E2);
+      // The record the import wrote names the installed engine too, so it agrees with the cook.
+      expect(known.stderr).toContain("The engine is the one the Pot store records");
+      // No record: the installed engine too, with no note of a Router.
       const unknown = await offline(join(work, "empty"));
       expect(unknown.code).toBe(0);
       expect(engineOf((JSON.parse(unknown.stdout) as Tx).data)).toBe(E2);
-      expect(unknown.stderr).toContain(
-        "A fixed-Router or Shared Pot runs only on the engine built for its Router.",
-      );
+      expect(unknown.stderr).not.toContain("runs only on the engine built");
     }, 180_000);
 
     it("sauce pot tells a dynamic Pot its Router, and why a pool calling a newer name cannot pay it", async () => {
@@ -697,7 +693,7 @@ for (const from of ["1.4.0", "1.5.0"]) {
             expect.objectContaining({
               pot,
               kind,
-              engine: getAddress(row["v12-evm"].engine!),
+              engine: getAddress(v12ReleaseSet()["v12-evm"].engine!),
               potProfileHash: row["kitchen-evm"].potProfileHash!,
               release: expect.objectContaining({ "v12-evm": from, "kitchen-evm": from }),
             }),

@@ -11,7 +11,6 @@ import { getAddress, zeroAddress, type Address, type Hex } from "viem";
 import { v12KitchenAddress, v12PotDerivation, v12ReleaseSet } from "../src/deployments/index.js";
 import {
   DEFAULT_POT_SALT,
-  potEngineOf,
   potFamilyEngine,
   potFamilyRunsCompiler,
   potReleaseSet,
@@ -135,12 +134,12 @@ describe("potReleaseSet", () => {
     v12ReleaseSet("2.6.4"),
   ];
 
-  it("potReleaseSet picks a fixed Router's release", () => {
+  it("potReleaseSet picks the release that minted a fixed Router's Pot, and every Pot's engine is the family's", () => {
     // A dynamic Pot's Router is storage, so its set is the family's first whatever it was minted
     // with, read or not.
     expect(potReleaseSet(family, "private", R1)).toBe(installed);
     expect(potReleaseSet(family, "private", undefined)).toBe(installed);
-    // A fixed-Router or Shared Pot runs on the engine built for the Router it was minted with.
+    // A fixed-Router or Shared Pot was minted by the release whose Router it was given.
     expect(potReleaseSet(family, "shared", R1)).toBe(earlier);
     expect(potReleaseSet(family, "private-fixed-router", R1)).toBe(earlier);
     expect(potReleaseSet(family, "shared", R2)).toBe(previous);
@@ -152,21 +151,13 @@ describe("potReleaseSet", () => {
     // A Router no release fixed names no set, and an unread one none either.
     expect(potReleaseSet(family, "shared", UNKNOWN_ROUTER)).toBeUndefined();
     expect(potReleaseSet(family, "private-fixed-router", undefined)).toBeUndefined();
-    expect(() => potEngineOf(family, "shared", UNKNOWN_ROUTER)).toThrow(
-      /no release this SDK knows built an engine for it/,
-    );
-    expect(() => potEngineOf(family, "shared", undefined)).toThrow(
-      /no release this SDK knows built an engine for it/,
-    );
-    // The engines: the one built for each Router, and the family's own for a dynamic Pot.
-    expect(potEngineOf(family, "shared", R1)).toBe(getAddress(earlier["v12-evm"].engine!));
-    expect(potEngineOf(family, "shared", R2)).toBe(getAddress(previous["v12-evm"].engine!));
-    expect(potEngineOf(family, "shared", R3)).toBe(getAddress(installed["v12-evm"].engine!));
-    expect(potEngineOf(family, "private", R1)).toBe(potFamilyEngine(family));
-    expect(potEngineOf(family, "private", undefined)).toBe(potFamilyEngine(family));
-    expect(potEngineOf(family, "shared", R1)).not.toBe(potEngineOf(family, "shared", R2));
+    // The family's engine is the installed one for every kind of Pot, whichever Router it was minted
+    // with: that is what a cook names, and the release set above is only what minted it.
+    expect(potFamilyEngine(family)).toBe(getAddress(installed["v12-evm"].engine!));
+    expect(potFamilyEngine(family)).not.toBe(getAddress(earlier["v12-evm"].engine!));
+    expect(potFamilyEngine(family)).not.toBe(getAddress(previous["v12-evm"].engine!));
 
-    // A CREATE2 family has no fixed-Router engine to pick: its first set, for every kind.
+    // A CREATE2 family has no Router to read: its first set, for every kind.
     const create2 = v12PotFamilies().filter((one) => one.scheme === "create2");
     expect(create2.length).toBeGreaterThan(0);
     for (const one of create2)

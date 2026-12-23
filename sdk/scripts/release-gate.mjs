@@ -47,7 +47,7 @@
 //      canonical EVM chains of --rpc-config, and fails one whose Kitchen proxy has code that
 //      ROUTER_CHAINS lacks. A FAIL here is a release blocker: it is never published around.
 //      During the 1.5.2 rollout, also verify that engine 1.5.0 still has code on every chain that
-//      ran it. The SDK still selects it for fixed-Router and Shared Pots on that release's Router.
+//      ran it. The SDK no longer selects it: a cook that names it still runs the Pots of its release.
 //   3. A new owner's Pot, on all six: the installed `sauce pot` names the Pot the Kitchen's own
 //      `predictPot` names, finds none there, then deploys it (3,524 bytes of code) on the Router the
 //      Kitchen hands out.
@@ -782,11 +782,12 @@ async function routerChain({ slug, id }, dep, abis, root) {
       const problem = routerProbeProblem({ ...probe, outcome });
       if (problem !== undefined) problems.push(`${slug}: ${problem}`);
     }
-    // 5. Engine 1.4.0 stays, for the fixed-Router and Shared Pots minted on the earlier Router.
+    // 5. Engine 1.4.0 stays for a cook already built or signed that names it: it still runs the Pots
+    // minted before the switch.
     const earlierCode = await client.getCode({ address: earlier });
     if (earlierCode === undefined || earlierCode === "0x") {
       problems.push(
-        `${slug}: engine ${earlier} (v12-evm 1.4.0) has no code, which the Pots minted before the switch need`,
+        `${slug}: engine ${earlier} (v12-evm 1.4.0) has no code, which an already-built or signed cook for a Pot minted before the switch may name`,
       );
     }
     const failed = problems.filter((problem) => problem !== undefined);

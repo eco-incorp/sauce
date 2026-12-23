@@ -183,9 +183,10 @@ address is one no Kitchen of that release deploys to.
 - **A new Router, and which Pots get it.** The EVM Kitchen now hands out a Router that also answers
   `hyperswapV3SwapCallback`. A Pot minted before your chain's switch keeps the Router it has, so to
   swap at HyperSwap V3, use a Pot minted after the switch, under a fresh salt (`--salt <label>`).
-  A fixed-Router or Shared Pot keeps its Router for good, and runs only on the engine built for it:
-  library code that cooks one names `potEngine(client, pot)` from `/evm/engine`, never
-  `v12EngineAddress()`. `sauce pot` and `sauce_pot` say which Router a deployed Pot runs.
+  A fixed-Router or Shared Pot keeps its Router for good, and cooks on the installed engine, as
+  every Pot of the current Kitchen does. Library code still names `potEngine(client, pot)` from
+  `/evm/engine` rather than `v12EngineAddress()`, because a Pot placed before CREATE3 keeps its own
+  engine. `sauce pot` and `sauce_pot` say which Router a deployed Pot runs.
 - **Which Pot `--owner` and `--wallet` mean.** Online, an owner who already has a deployed Pot at
   that salt from an earlier release whose engine runs this SDK's programs (kitchen-evm 1.3.0's)
   cooks on that Pot, through its own engine. The command says it is an earlier release's Pot, and
