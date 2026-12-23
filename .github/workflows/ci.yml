@@ -117,6 +117,12 @@ jobs:
       - name: Release — version calculation
         run: node --test .github/scripts/release-version.test.mjs
 
+      # The MCP listing the registry job publishes: server.json lists the package in package.json, on
+      # every pull request, and the stamping and waiting code publish-mcp.yml runs has its tests. No
+      # network, no secret.
+      - name: MCP listing — template and publish checks
+        run: node --test .github/scripts/mcp-listing.test.mjs
+
       # The agent skills `sauce skills install` ships: every program compiled through the `sauce`
       # bin on each chain its index names and its command line run offline, every command line's
       # flags held to the CLI, every runner executed with the network disabled, the SauceScript

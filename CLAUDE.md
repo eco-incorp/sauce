@@ -2183,7 +2183,8 @@ GitHub release, from the plan's own number and notes (the default-branch ruleset
 request, so nothing is pushed to `main`). The baseline is found by tag name, not by reachability:
 `v1.0.0` was cut from a side commit, so a reachability-based tool would count from `v0.99.18`. GitHub
 Packages was dropped deliberately — the header of `publish.yml` records why. Only the root version is
-published; workspace packages stay `private`.
+published; workspace packages stay `private`. With `publish_mcp` ticked, the release then starts the MCP
+Registry listing as a run of its own (see "Official MCP Registry" below).
 
 ### What a major means
 
@@ -2265,7 +2266,62 @@ is already on npm, on any attempt: it cannot show whose it is, and a re-run numb
 which run published it. If that step failed after npm accepted the tarball, compare the registry's
 tarball with this commit's `pnpm pack`, then tag by hand. If the run can no longer be re-run, an admin
 tags the commit the run built (shown on its page) `vX.Y.Z` and creates the release by hand; the next
-dispatch then continues from that tag.
+dispatch then continues from that tag. Either hand-tag path skips the listing, so if the listing is
+wanted, start **Publish to MCP Registry** on `main` with the version afterwards.
+
+**Official MCP Registry.** The release can also list `io.github.eco-incorp/sauce` in the official MCP
+Registry. That is off unless the dispatch's `publish_mcp` box is ticked, because a listed version cannot
+be published again, so leave it off unless the release's listing was decided. Ticked, `publish.yml`'s
+`mcp-listing` job starts `publish-mcp.yml` as a run of its own once the GitHub release exists, and does
+not wait for it. That job needs `actions: write` and nothing else: a `workflow_dispatch` that
+`GITHUB_TOKEN` creates always starts a run, and the run asks for its own OIDC token, so the listing uses
+no secret. If the start fails, the release stays green and the release run's summary carries a warning
+to start the listing by hand. The registry accepts a listing's npm package only when that package's own
+`package.json` carries the listing's name as `mcpName`, so the listing cannot name a package that does not
+claim it. It does not stop another workflow of the organisation from listing a different npm package that
+copies that `mcpName` as a newer version: the registry's npm check (`internal/validators/registries/npm.go`
+in registry v1.8.41) only checks that the listed package carries the listing's name as its `mcpName`, and a
+published version cannot be replaced. The listing run runs `main`'s `.github/scripts/mcp-listing.mjs`,
+and the listing it publishes is the `server.json` packed in the npm tarball of the version, the bytes npm
+served, held to npm's `sha512` integrity for them. Every release carries its own packed listing, and its text
+is exactly as protected as the npm publish itself. No git tag is read: a tag cannot change what is listed. The
+name and `mcpName` come from `main`'s
+`package.json`. A retry of an old version publishes that version's packed listing; a fix to the script on
+`main` reaches a retry only through a new dispatch, since a rerun keeps its commit. A wrong listing is fixed
+by the next release. The packed file keeps the placeholder version `1.0.0` that the committed file has,
+because only the listing run stamps it. The script first waits for npm to serve that version's metadata
+and tarball, checking on the way their name, version, `mcpName` and the tarball's integrity, because npm
+accepts a publish before it serves it: for 1.3.0 the metadata came about eight minutes after the publish
+and the tarball about three minutes after that. The wait asks every 20 s for at most 25 minutes; the
+run's 60-minute limit covers that wait, its last look, the two downloads and mcp-publisher's own retry
+(the sum is in the comment above the job's `timeout-minutes`). Only a 404 and a transient answer (429,
+a 5xx, a request that fails or times out, or a body that does not arrive whole, is not npm's
+metadata, or is not the bytes npm's integrity names) are waited on; a
+different name, version or `mcpName`, or any other status, fails at once. Then the script reads the
+`server.json` packed in that tarball and checks that it lists exactly one package, of `registryType` `npm`
+and the identifier the package's name, under the package's `mcpName`. Only then does it write both
+versions into `server.json`. `mcp-publisher` is pinned by version and by
+the SHA-256 of its archive, checked before its Sigstore bundle and before extraction: the bundle shows
+who built the release, not which bytes.
+
+The workflow does not repeat `publish`, because a retry after an accepted but unanswered publish comes
+back as a duplicate. `mcp-publisher` retries inside that step, for up to 4 minutes (`--retry-timeout`),
+and only while the registry does not yet serve the npm version; any other failure stops at once. CI
+runs `mcp-listing.test.mjs` on every pull request, which checks the committed `server.json` against
+`package.json` and against the registry's schema (`.github/scripts/mcp-server.schema.json`, validated
+offline). The registry's `validate` posts to its live service, so only the listing run calls it.
+
+**Recovery of the listing.** A listing run that fails leaves the release complete: npm has the version,
+and the tag exists. For a transient failure, re-run that run ("Re-run failed jobs"). A rerun keeps the
+commit it started from, so it runs the script and the workflow as they were, and a fix merged to `main`
+reaches it only through a new dispatch. After a fix on `main`, when the run cannot be re-run, or when the
+start itself failed (the warning in the release run's summary), dispatch **Publish to MCP Registry** on
+`main` with the exact npm version. An npm version without `mcpName` is
+refused, so the metadata change has to be in a release first. A retry after the registry accepted the
+version, but the listing run lost its answer, is refused as a duplicate while the listing is live (the
+publisher's message offers `--skip-existing`, which this workflow does not use). To tell, read the
+listing: `GET https://registry.modelcontextprotocol.io/v0/servers/io.github.eco-incorp%2Fsauce/versions/<version>`
+answers 200 when that version is live, and 404 when it is not.
 
 **A misstated number.** A merged commit message cannot be edited, and a revert of a `feat!` still
 counts as breaking, so the computed number can be wrong. Dispatch with `release_as` (`X.Y.Z`, above
@@ -2284,6 +2340,19 @@ on the `publish` job and on `deprecate.yml`; and a tag ruleset on `refs/tags/v*`
 tag moving or being deleted. Whether it can also reserve creation for this workflow depends on its
 bypass list, because the release job creates the tag with `GITHUB_TOKEN`: check that before relying on
 it. Neither is set today.
+
+**The MCP listing is not narrowed by a branch or an environment.** The registry grants
+`io.github.<owner>/*` to any GitHub Actions workflow of that organisation that requests a token for the
+registry. Its `buildPermissions` (`internal/api/handlers/v0/auth/github_oidc.go` in registry v1.8.41)
+reads the `repository_owner` claim and nothing else: no repository, ref, environment or workflow
+condition, and no permission depends on the token's subject. The job runs `main`'s script and takes only
+data from the published package, not from any tag: the listing is the `server.json` packed in the npm
+tarball, so no tag can change what is listed. Whoever can publish an npm version decides its listing text.
+The `main` check in `publish-mcp.yml` guards the ref only,
+as the release's check does. An environment limited to `main` on the
+job would not help either: OIDC holds no stored secret for an environment to keep, and the registry never asks
+which environment a token came from. Keeping the name to this pipeline needs a different verification,
+such as a domain-verified namespace with a key only this pipeline holds.
 
 `docs/changelog.md` is not written by the pipeline and the ruleset needs a pull request for it: dispatch
 with `dry_run` for the number, land the `docs(changelog)` entry (it drives no release), then release.

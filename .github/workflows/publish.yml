@@ -21,15 +21,31 @@ name: Publish
 # no `gitHead` for this package: a fresh dispatch after a failed `release` job would otherwise
 # compute the same version from a newer commit and tag that commit, whatever its publish step did.
 #
-# After the plan: Checks and Lint gate the commit, `publish` builds and publishes to npm, and
-# `release` tags `vX.Y.Z` and creates the GitHub release, in that order.
+# After the plan: Checks and Lint gate the commit, `publish` builds and publishes to npm, and `release`
+# tags `vX.Y.Z` and creates the GitHub release, in that order. Then, if `publish_mcp` is ticked,
+# `mcp-listing` starts the MCP Registry listing (publish-mcp.yml) as a run of its own.
+#
+# THE MCP LISTING is off unless `publish_mcp` is ticked: a listed version cannot be published again, so
+# leave it off unless that was decided for this release. Ticked, the listing run waits for npm and then
+# publishes. Its failure leaves this release complete: npm has the version and the tag exists.
 #
 # RECOVERY. If `publish` succeeded and `release` failed, use "Re-run failed jobs" on THAT run: it
 # keeps the commit, the number and the notes, so the tag lands on the commit that was published.
 # Do not dispatch again; the plan refuses. `publish` never skips a version already on npm: if it
 # failed after npm took the tarball, compare that tarball with this commit's `pnpm pack` and tag by
 # hand. If the run can no longer be re-run, an admin tags the commit it built (shown on the run) as
-# `vX.Y.Z` and creates the release by hand; the next dispatch then continues from that tag.
+# `vX.Y.Z` and creates the release by hand; the next dispatch then continues from that tag. Either
+# hand-tag path skips `mcp-listing`, so if the listing is wanted, start **Publish to MCP Registry** on
+# `main` with the version afterwards.
+#
+# RECOVERY, THE LISTING. A listing run that fails leaves the release complete: npm has the version and
+# the tag exists. Re-run that listing run ("Re-run failed jobs") for a transient failure: a rerun keeps
+# the run's commit, so after a fix on `main`, start **Publish to MCP Registry** on `main` with the version
+# instead. The listing runs `main`'s script, which takes the listing from the version's npm tarball. If
+# `mcp-listing` in this run could not start the listing, its warning in this run's summary says so. This
+# run is green and will not start it again, so start the listing by hand the same way. A retry after the
+# registry accepted the version, but the listing run lost its answer, fails as a duplicate while the
+# listing is live: check the listing first (CLAUDE.md, "Official MCP Registry").
 #
 # Publishes to PUBLIC npmjs.com ONLY (auth: NPM_TOKEN).
 #
@@ -63,6 +79,10 @@ on:
         description: "Optional X.Y.Z to publish instead of the computed version, for a number the history misstates (a revert of a breaking change still counts as breaking). Must be above the newest release; it never forces a release no commit drives."
         type: string
         default: ""
+      publish_mcp:
+        description: "Also publish this version's listing to the official MCP Registry. A listed version cannot be published again. Leave it off unless that was decided for this release."
+        type: boolean
+        default: false
 
 # One release at a time, and a run in progress is never cancelled: a publish cannot be taken back.
 # A dry run writes nothing, so it takes a group of its own: in the shared one it would wait behind a
@@ -268,6 +288,45 @@ jobs:
             exit 1
           fi
           pnpm publish --access public --no-git-checks
+
+  # Starts the MCP Registry listing (publish-mcp.yml) as a run of its own, once the release is complete
+  # and `publish_mcp` is ticked. This run does not wait for the listing's up-to-25-minute wait for npm.
+  # Nothing that happens to the listing changes this run's result: the job is continue-on-error and its
+  # start step is bounded, so a hung call cannot hold the next release, which waits for this whole run.
+  # `actions: write` is the only permission it needs: a workflow_dispatch that GITHUB_TOKEN creates always
+  # starts a run, and that run asks for its own OIDC token. A start that fails or times out is reported as
+  # a warning in this run's summary.
+  mcp-listing:
+    name: Start the MCP listing
+    needs: [plan, release]
+    if: needs.plan.outputs.released == 'true' && !inputs.dry_run && inputs.publish_mcp
+    # The run passes when this job fails for any reason (for example, no runner is available).
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start Publish to MCP Registry for this version
+        id: start
+        # The step is killed after 3 minutes, so a hung call cannot hold the job. The release stays green when
+        # the start fails or times out: the next step says what to do.
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: gh workflow run publish-mcp.yml --ref main -f version="$VERSION"
+
+      - name: Report a listing that did not start
+        # Any start that did not succeed gets the warning: failed, or killed by its timeout.
+        if: steps.start.outcome != 'success'
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          message="v$VERSION is released, but its MCP Registry listing did not start. Start Publish to MCP Registry on main with version $VERSION."
+          echo "::warning::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
 
   # Tag and GitHub release, AFTER the publish and in their own job so the one with `contents:
   # write` never holds NPM_TOKEN, and the one with NPM_TOKEN cannot write to the repository. The
