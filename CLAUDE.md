@@ -2286,7 +2286,8 @@ accepts a publish before it serves it: for 1.3.0 the metadata came about eight m
 and the tarball about three minutes after that. The wait asks every 20 s for at most 25 minutes; the
 run's 60-minute limit covers that wait, its last look, the two downloads and mcp-publisher's own retry
 (the sum is in the comment above the job's `timeout-minutes`). Only a 404 and a transient answer (429,
-a 5xx, a request that fails or times out, or a body that does not arrive whole) are waited on; a
+a 5xx, a request that fails or times out, or a body that does not arrive whole or is not npm's
+metadata) are waited on; a
 different name, version or `mcpName`, or any other status, fails at once. Only
 then does the script write both versions into `server.json`. `mcp-publisher` is pinned by version and by
 the SHA-256 of its archive, checked before its Sigstore bundle and before extraction: the bundle shows

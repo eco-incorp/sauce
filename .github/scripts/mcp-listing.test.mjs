@@ -229,6 +229,22 @@ const brokenOff = () =>
     { status: 200 },
   );
 const emptyBody = () => new Response(new Uint8Array(0), { status: 200 });
+// A non-200 answer whose body is already broken, as a connection dropped after its headers leaves
+// it: reading the body fails, and so does cancelling it.
+const broken = (status) => () =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.error(new TypeError("terminated"));
+      },
+    }),
+    { status },
+  );
+// A non-200 answer whose body never releases: its cancel never settles.
+const hungCancel = (status) => () =>
+  new Response(new ReadableStream({ cancel: () => new Promise(() => {}) }), { status });
+// A request that fails without an error object.
+const failsWithoutError = () => Promise.reject(undefined);
 // A body that is never sent. It errors only when the request's signal aborts, which is what fetch
 // does when the timeout passed to it runs out, body included.
 const stalled = (signal) =>
@@ -328,6 +344,55 @@ describe("waiting for npm", () => {
     const clock = fakeClock();
     await wait(npm, clock);
     assert.deepEqual(clock.sleeps, [20_000]);
+  });
+
+  it("waits through metadata that is JSON but not an object", async () => {
+    const npm = fakeNpm({ metadata: [serve(null), serve(published())], tarball: [tarballServed] });
+    const clock = fakeClock();
+    await wait(npm, clock);
+    assert.deepEqual(clock.sleeps, [20_000]);
+  });
+
+  it("waits through a request that fails without an error object", async () => {
+    const npm = fakeNpm({
+      metadata: [failsWithoutError, serve(published())],
+      tarball: [tarballServed],
+    });
+    const clock = fakeClock();
+    await wait(npm, clock);
+    assert.deepEqual(clock.sleeps, [20_000]);
+  });
+
+  it("waits through a 404 and a 503 whose bodies are already broken", async () => {
+    const npm = fakeNpm({
+      metadata: [broken(404), broken(503), serve(published())],
+      tarball: [tarballServed],
+    });
+    const clock = fakeClock();
+    await wait(npm, clock);
+    assert.deepEqual(clock.sleeps, [20_000, 20_000]);
+  });
+
+  it(
+    "waits through a 404 whose body never releases, without waiting for the release",
+    { timeout: 5_000 },
+    async () => {
+      const npm = fakeNpm({
+        metadata: [hungCancel(404), serve(published())],
+        tarball: [tarballServed],
+      });
+      const clock = fakeClock();
+      await wait(npm, clock);
+      assert.deepEqual(clock.sleeps, [20_000]);
+    },
+  );
+
+  it("fails at once on a 403 whose body is already broken, naming the status", async () => {
+    const npm = fakeNpm({ metadata: [broken(403)], tarball: [tarballServed] });
+    const clock = fakeClock();
+    await assert.rejects(wait(npm, clock), /npm answered HTTP 403 for /);
+    assert.deepEqual(clock.sleeps, []);
+    assert.equal(npm.urls.length, 1);
   });
 
   it("gives up at the limit, having asked for no longer than the limit", async () => {

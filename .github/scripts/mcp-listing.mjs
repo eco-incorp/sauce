@@ -13,8 +13,9 @@
 // WAITING. npm accepts a publish before it serves it: for 1.3.0 the metadata appeared about eight
 // minutes after the publish and the tarball about three minutes after that. So npm is asked every
 // 20 s, for at most 25 minutes. Only a 404 and a transient answer (429, 5xx, a request that fails,
-// or times out, or a body that does not arrive whole) are waited on. Anything else fails at once,
-// including a different name, version or mcpName, because waiting cannot change those.
+// or times out, or a body that does not arrive whole or is not npm's metadata) are waited on.
+// Anything else fails at once, including a different name, version or mcpName, because waiting
+// cannot change those.
 //
 // The fetch, the sleep and the clock are parameters, so the tests need neither network nor time.
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -79,20 +80,26 @@ export function stampListing(server, target, published) {
 }
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// The text of a failure. Not `error.message`: a request can fail with no error object, and reading a
+// property of undefined would end the wait with a TypeError rather than a ListingError.
+const messageOf = (error) => error?.message ?? String(error);
 
 // One GET, its body taken whole by `read` inside the request's timeout. `{ value }` once it has.
 // `{ waiting }` for a 404, a 429, a 5xx, a request that fails, or a body `read` cannot take whole (a
-// dropped connection, a timeout, an empty body). Any other status is not something waiting can fix,
-// so it throws.
+// dropped connection, a timeout, an empty body, a body that is not what was asked for). Any other
+// status is not something waiting can fix, so it throws. Only that ListingError ends the wait: the
+// status alone decides a non-200 answer, whatever its body does.
 async function get(fetch, url, timeoutMs, read) {
   let response;
   try {
     response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
   } catch (error) {
-    return { waiting: `${url}: ${error.message}` };
+    return { waiting: `${url}: ${messageOf(error)}` };
   }
   if (response.status !== 200) {
-    await response.body?.cancel();
+    // Cancelled to free the connection, never awaited: a body that is already broken rejects the
+    // cancel, and one that never releases would hang it. Neither may change the answer.
+    response.body?.cancel().catch(() => {});
     if (response.status === 404 || response.status === 429 || response.status >= 500) {
       return { waiting: `${url}: HTTP ${response.status}` };
     }
@@ -101,7 +108,7 @@ async function get(fetch, url, timeoutMs, read) {
   try {
     return { value: await read(response) };
   } catch (error) {
-    return { waiting: `${url}: the body did not arrive whole (${error.message})` };
+    return { waiting: `${url}: the body did not arrive whole (${messageOf(error)})` };
   }
 }
 
@@ -112,7 +119,13 @@ async function attempt(fetch, target, timeouts) {
     fetch,
     `${NPM}/${encodeURIComponent(target.name)}/${target.version}`,
     timeouts.metadata,
-    async (response) => JSON.parse(await response.text()),
+    async (response) => {
+      const value = JSON.parse(await response.text());
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        throw new Error("the body is not npm's metadata");
+      }
+      return value;
+    },
   );
   if (metadata.waiting) return metadata;
   const { value: published } = metadata;
