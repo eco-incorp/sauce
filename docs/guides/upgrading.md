@@ -201,11 +201,15 @@ address is one no Kitchen of that release deploys to.
   anything: the message names the record's file, its transaction and block hash, and both
   addresses. Name the Pot you mean with `--pot <address>`, or pass an RPC endpoint and the chain
   decides. `sauce pot --offline` and `sauce_pot` show both Pots and build nothing. With `--pot`,
-  the engine comes from the store's record of that Pot when the record is its own (its chain and
-  Pot are the ones named, and it is filed under its Pot's name), else it is the installed engine, with a
-  note: on an EVM chain a cook built for an earlier release's Pot on the installed engine reverts whole and strands no
-  funds (a Solana Kitchen pins no engine to a Pot, so there the SDK picks the engine from the Pot's
-  owner program), so pass an RPC endpoint, or import the Pot first.
+  a record of that Pot in the store that is its own (its chain and Pot are the ones named, and it is
+  filed under its Pot's name) says which Kitchen made it, and its engine follows: the installed one,
+  or, for a Pot placed before CREATE3, that release's own engine. Without such a record the engine is
+  the installed one, with a note. On an EVM chain a cook built for an earlier release's Pot on the
+  installed engine reverts whole and strands no funds (a Solana Kitchen pins no engine to a Pot, so
+  there the SDK picks the engine from the Pot's owner program), so pass an RPC endpoint, or import a
+  Pot placed before CREATE3 first with `sauce pot import` (it reads the chain, and an offline command
+  then finds the record). Only a Pot placed before CREATE3 needs importing; every other Pot cooks on
+  the installed engine.
 - **An address 1.0.0 or 1.1.0 predicted that you funded and never deployed.** No Pot can be
   deployed there now: a kitchen-evm 1.4.0 Kitchen places a Pot elsewhere. What was sent to that
   address cannot be recovered with a Pot. Check the address against the Kitchen's `predictPot`

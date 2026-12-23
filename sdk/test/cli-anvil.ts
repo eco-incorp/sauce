@@ -335,10 +335,8 @@ export async function startChain(slug: string, requested: ChainOptions = {}): Pr
     engineOf: (pot) => {
       const is = (one: Address | undefined): boolean =>
         one !== undefined && getAddress(one) === getAddress(pot);
-      // A fixed-Router or Shared Pot minted before a Router switch runs on the earlier engine for
-      // good; a dynamic Pot of such a chain runs on the installed one, as every Pot of a CREATE3
-      // release does.
-      if (is(legacy?.fixedPot) || is(legacy?.sharedPot)) return legacy!.engine;
+      // Only a CREATE2 chain's Pots run on the engine of their own release; every Pot of a CREATE3
+      // release cooks on the installed one, whichever Router it has.
       if (options.from === "1.4.0") return getAddress(v12EngineAddress());
 
       return legacy !== undefined && Object.values(legacy.pots).some((one) => is(one))

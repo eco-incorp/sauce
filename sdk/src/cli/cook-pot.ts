@@ -17,10 +17,11 @@
  * release's — the one mistake that can be undone, since a Kitchen of that release can still deploy
  * it — and where the store records an earlier release's Pot for the owner and salt, nothing is built
  * for either until the user names one (`--pot`) or gives an endpoint: `CookPot.stored`, and
- * {@link refuseUnchosen}. A Pot named by address takes its engine from the store only from a record
- * that is its own: the record's chain and Pot are the ones named, and it was read from the file its
- * Pot's name gives. Any other record is ignored, with a note naming its file, and a record that
- * cannot be read is a note, never an error.
+ * {@link refuseUnchosen}. A Pot named by address takes its release from the store only from a
+ * record that is its own: the record's chain and Pot are the ones named, and it was read from the
+ * file its Pot's name gives. The release that the record's Kitchen, owner and salt derive the Pot's
+ * address under gives its engine. Any other record is ignored, with a note naming its file, and a
+ * record that cannot be read is a note, never an error.
  */
 import { getAddress, isAddress, type Address, type Hex, type PublicClient } from "viem";
 
@@ -200,9 +201,10 @@ export function refuseUnchosen(chain: CanonicalChain, at: CookPot): void {
  * The Pot `target` names on `chain`, with the engine its cooks run on. With a `client` the chain
  * decides: a Pot named by address is told its release from its owner, salt and Kitchen; one named
  * by owner and salt is the owner's deployed Pot of an earlier release, the oldest, or else the
- * installed release's. Without one, a Pot named by address takes its engine from the Pot store's
- * record of it, and an owner's Pot is the installed release's, unless the store records an earlier
- * one for them: then it is `stored`, and not chosen (see the header).
+ * installed release's. Without one, a Pot named by address takes its release from the Pot store's
+ * record of it, and its engine follows from that release; with no such record it is the installed
+ * engine, with a note. An owner's Pot is the installed release's, unless the store records an
+ * earlier one for them: then it is `stored`, and not chosen (see the header).
  */
 export async function cookPotOf(
   chain: CanonicalChain,

@@ -1409,10 +1409,10 @@ the user names one (`--pot`) or gives an endpoint: `cook-pot.ts#refuseUnchosen` 
 `cookPotOf` in `txCommand` and in both of `sign.ts`'s commands, before any `--fund` transfer, the
 policy or a signature, and the MCP tools `sauce_tx` and `sauce_signed_cook` get it by calling them;
 `sauce pot --offline` and `sauce_pot` show both Pots and build nothing. A Pot given by address
-takes its engine from a record only when the record is its own: its chain and Pot are the ones
+takes its release from a record only when the record is its own: its chain and Pot are the ones
 named and `PotStore#filesOf` says it is `bound` (filed in its chain's directory under its Pot's
 name); any other record is ignored with a note naming its file, a record that cannot be read is a
-note, and with none the engine is the installed one, with a note (a record decides only for a fixed-Router or Shared Pot). A Pot's identity (the release families, an
+note, and with none the engine is the installed one, with a note. The release that the record's Kitchen, owner and salt derive the Pot's address under gives its engine. A Pot's identity (the release families, an
 address, which release made a Pot) is `deployments/pot.ts`'s alone, browser-safe and shared with
 `engine.ts`, the harnesses and the kit: `cli/pots.ts` keeps only records, stores and chain reads.
 `sauce pot` and the MCP `sauce_pot` say which Router a deployed Pot runs from one function,

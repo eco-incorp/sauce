@@ -28,7 +28,7 @@
       "potProfileHash": "0xe3345ce578fbd14d4d70a82c1a29cd88d3091e0e8104e9b586d8ffd4318ed08b",
       "fixedRouter": "0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2",
       "initCodeHash": "0xc598af5a7e9690acef0ece61cf93e07735ab03ce9c03a7a682e7b0f1d4d295c0",
-      "about": "Where the Kitchen deploys the Pot of an owner under a 32-byte salt, zero unless another is chosen. initCodeHash is what the Kitchen's potInitCodeHash() reports: keccak256 of the Pot's creation code. No Pot's address is CREATE2 under it: address says how a Pot is placed. A Pot keeps its address when a release changes the Router or the engine. A Pot the Kitchen placed by CREATE2 just before it moved to CREATE3 keeps its release's engine, and so does a fixed-Router or Shared Pot minted while the Kitchen handed out an earlier Router (earlierEngines). A fixed-Router or Shared Pot minted on the Router above cooks on the engine above, and so does every dynamic Pot placed by CREATE3, of any age."
+      "about": "Where the Kitchen deploys the Pot of an owner under a 32-byte salt, zero unless another is chosen. initCodeHash is what the Kitchen's potInitCodeHash() reports: keccak256 of the Pot's creation code. No Pot's address is CREATE2 under it: address says how a Pot is placed. A Pot keeps its address when a release changes the Router or the engine. A Pot the Kitchen placed by CREATE2, before it moved to CREATE3, keeps its release's engine (earlierEngines). Every other Pot cooks on the engine above, whichever Router it was minted with: a fixed-Router or Shared Pot minted while the Kitchen handed out an earlier Router included, and every dynamic Pot placed by CREATE3, of any age."
     },
     "earlierEngines": [
       {

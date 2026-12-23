@@ -9,10 +9,11 @@
  *   - `sauce tx`, `simulate` and `run` on a 1.3.0 Pot named by address name its own engine;
  *   - `--owner` means the owner's deployed 1.3.0 Pot at that salt, the oldest release's, even once
  *     a 1.4.0 Pot is deployed there too, and the 1.4.0 Pot for an owner with none (D1);
- *   - offline, a Pot named by address takes its engine from the Pot store's record of that Pot, else
- *     engine 1.4.0 with a note (D2); an owner's Pot is the 1.4.0 one, and a record of an earlier
- *     Pot for the owner is refused until the user names a Pot (`cli-pot-offline.test.ts` holds
- *     the rule on its own, with no chain); online the chain decides whatever the store holds;
+ *   - offline, a Pot named by address takes its release from the Pot store's record of that Pot, and
+ *     its engine follows, else the installed engine with a note (D2); an owner's Pot is the installed
+ *     one, and a record of an earlier Pot for the owner is refused until the user names a Pot
+ *     (`cli-pot-offline.test.ts` holds the rule on its own, with no chain); online the chain decides
+ *     whatever the store holds;
  *   - a wallet whose policy names only its 1.3.0 Pot signs for it, before and without anything being
  *     read that could refuse it for the Pot an offline guess would have named first.
  *
@@ -588,7 +589,7 @@ describeSwitched(
       expect((await txOn(local.legacy!.pot)).engine).toBe(E2);
     }, 180_000);
 
-    it("imports a Pot with the installed engine, and offline the record decides nothing of its engine", async () => {
+    it("imports a Pot with the installed engine, and offline it names that engine with or without its record", async () => {
       const pot = local.legacy!.fixedPot!;
       const recorded = join(work, "recorded");
       const imported = await sauceWith(
