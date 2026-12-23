@@ -4,7 +4,7 @@
 
 **Reference** · [Documentation](../README.md)
 
-> Sauce knows 46 chains. On Ethereum, Base, Arc and Solana, and the testnets Arc Testnet, Base
+> Sauce knows 45 chains. On Ethereum, Base, Arc and Solana, and the testnets Arc Testnet, Base
 > Sepolia, Ethereum Sepolia, Solana Devnet and Solana Testnet, the `sauce` command builds and sends
 > transactions. Every other chain is a preview chain: programs compile there and the reads work, and
 > simulate runs wherever the release is deployed, but no transaction is built or sent. Each chain
@@ -40,7 +40,6 @@ section says.
 | [Core](chains/core.md) | `core` | 1116 | EVM | preview | — | 0 | 0 |
 | [Moonbeam](chains/moonbeam.md) | `moonbeam` | 1284 | EVM | preview | — | 0 | 0 |
 | [Sei](chains/sei.md) | `sei` | 1329 | EVM | preview | — | 1 | 1 |
-| [Ronin](chains/ronin.md) | `ronin` | 2020 | EVM | preview | — | 0 | 0 |
 | [Kava](chains/kava.md) | `kava` | 2222 | EVM | preview | — | 0 | 0 |
 | [Mantle](chains/mantle.md) | `mantle` | 5000 | EVM | preview | — | 1 | 0 |
 | [Arc](chains/arc.md) | `arc` | 5042 | EVM | supported | 26 | 4 | 23 |

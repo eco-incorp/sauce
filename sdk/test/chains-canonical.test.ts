@@ -29,8 +29,8 @@ import {
 import { listProtocols } from "../src/protocols/index.js";
 
 describe("canonical chain registry: structural invariants", () => {
-  it("has exactly 46 entries", () => {
-    expect(canonicalChains.length).toBe(46);
+  it("has exactly 45 entries", () => {
+    expect(canonicalChains.length).toBe(45);
   });
 
   it("has unique ids and unique slugs", () => {
@@ -127,7 +127,7 @@ describe("canonical chain registry: Solana / SVM", () => {
       "solana-devnet",
       "solana-testnet",
     ]);
-    expect(evmChains().length).toBe(43);
+    expect(evmChains().length).toBe(42);
   });
 
   it("registers Solana's testnet under a key of its own, alias 'testnet' its alone", () => {

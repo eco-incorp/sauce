@@ -145,8 +145,6 @@ export const PUBLIC_RPCS: Readonly<Record<number, readonly PublicRpc[]>> = {
     { url: "https://evm-rpc.sei-apis.com", simulateV1: false },
     { url: "https://sei-evm-rpc.publicnode.com", simulateV1: false },
   ],
-  // Ronin
-  2020: [{ url: "https://api.roninchain.com/rpc", simulateV1: false }],
   // Mantle
   5000: [
     { url: "https://rpc.mantle.xyz", simulateV1: true },

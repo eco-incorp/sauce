@@ -115,7 +115,7 @@ describe("coverage matrix (pinned exactly -- a new row is a deliberate edit)", (
   });
 
   it("a chain with no rows returns an empty symbol list, not an error", () => {
-    expect(knownTokenSymbols(requireChain("ronin"))).toEqual([]);
+    expect(knownTokenSymbols(requireChain("kava"))).toEqual([]);
   });
 
   it("registers the stablecoins Circle publishes on the testnets", () => {
@@ -233,7 +233,7 @@ describe("resolveTokenMap: the one precedence resolver", () => {
 
   it("an evm chain the registry doesn't cover resolves to only the caller tokens", () => {
     const USDC = "0x8888888888888888888888888888888888888888" as const;
-    const map = resolveTokenMap(requireChain("ronin"), { USDC });
+    const map = resolveTokenMap(requireChain("kava"), { USDC });
     expect(map.size).toBe(1);
     expect(map.get("USDC")).toBe(BigInt(USDC));
   });

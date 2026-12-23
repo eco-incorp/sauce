@@ -121,7 +121,8 @@ Same compiler and engines as 1.3.0.
 
 ### SauceScript
 
-No language change.
+- **Removed** (EVM): Ronin (chain id 2020), shut down on 2026-12-21, and with it the `Ronin`
+  chain name. A program can no longer be compiled for it.
 
 ### The `sauce` command and the MCP server
 
@@ -155,6 +156,9 @@ No language change.
   ceiling out of that first plan, so a concentrated-liquidity swap beside a DLMM swap is budgeted
   rather than skipped; the reserved plan still reserves it. It also gains `floor`, the units the cook
   costs with every swap skipped.
+
+**Also breaking:** the package root no longer exports `Ronin`, and the `sauce` command and the MCP
+server no longer accept `ronin` or `2020` as a chain.
 
 ## SDK 1.3.0 — 2026-12-22
 
