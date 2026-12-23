@@ -35,9 +35,11 @@ jobs:
   publish:
     name: Publish the listing
     runs-on: ubuntu-latest
-    # Above the script's 25-minute wait for npm and the two bounded downloads, so the wait is what
-    # gives up, not the runner.
-    timeout-minutes: 45
+    # The worst case adds up to about 48 minutes: the listing script's wait (25 minutes of pauses, and
+    # one look that can run 2.5 minutes past them), the two downloads (three tries of 120 s each, about
+    # 6 minutes apiece), mcp-publisher's own retry of package-not-found (4 minutes), and the steps
+    # between. The limit is 60, above that worst case, so the runner never cuts a step short.
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
@@ -114,7 +116,9 @@ jobs:
       - name: Authenticate with GitHub Actions identity
         run: ./mcp-publisher login github-oidc
 
-      # Not retried. An accepted publish whose answer was lost comes back as a duplicate, and CLAUDE.md
-      # says how to tell that from a failed one.
+      # The workflow does not repeat this step: an accepted publish whose answer was lost comes back as
+      # a duplicate, and CLAUDE.md says how to tell that from a failed one. mcp-publisher retries inside
+      # the step, for up to 4 minutes (--retry-timeout), and only for package-not-found, which the
+      # registry answers while it does not yet serve the npm version. Any other failure stops at once.
       - name: Publish registry metadata
         run: ./mcp-publisher publish

@@ -3,6 +3,7 @@
 // `sleep` advances. The expected values are written out, not derived from the code under test.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
@@ -11,6 +12,16 @@ import { checkListing, stampListing, waitForNpm } from "./mcp-listing.mjs";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const committedServer = JSON.parse(readFileSync(join(root, "server.json"), "utf8"));
 const committedPackage = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+// The registry's schema for server.json, copied unchanged from the `$schema` URL server.json names
+// (https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json), fetched on
+// 2026-12-22; its sha256 is 3fba09590c99f61735d234822279f4223fab9e300c0a81e81c91ab62a4114de0. It is
+// draft-07. It is validated offline with the ajv that actions/ pins (8.17.1, a devDependency there, so
+// none is added here), so a listing the registry would refuse fails in CI before the release, not after.
+const requireFromActions = createRequire(join(root, "actions", "package.json"));
+const Ajv = requireFromActions("ajv");
+const schema = JSON.parse(
+  readFileSync(join(root, ".github", "scripts", "mcp-server.schema.json"), "utf8"),
+);
 
 const TARGET = {
   name: "@eco-incorp/sauce",
@@ -39,6 +50,31 @@ describe("the committed listing agrees with package.json", () => {
       name: committedPackage.name,
       mcpName: committedPackage.mcpName,
     });
+  });
+});
+
+describe("the committed listing is valid against the registry's schema", () => {
+  // Two options, both because of what the schema carries and not what it enforces. No format
+  // validators are installed (ajv-formats is not a dependency, and none is added), so the `uri`
+  // format is not checked. And the schema has OpenAPI's `example` keyword, which draft-07 does not
+  // define and validates nothing with, so ajv's unknown-keyword check is off. Every other keyword is
+  // checked, maxLength included.
+  const ajv = new Ajv({ allErrors: true, strictSchema: false, validateFormats: false });
+  const validate = ajv.compile(schema);
+
+  it("is the schema server.json names", () => {
+    assert.equal(schema.$id, committedServer.$schema);
+  });
+
+  it("accepts server.json", () => {
+    assert.equal(validate(committedServer), true, ajv.errorsText(validate.errors));
+  });
+
+  it("refuses a description longer than the schema allows", () => {
+    assert.equal(validate(listing((s) => (s.description = "x".repeat(101)))), false);
+    assert.ok(
+      validate.errors.some((e) => e.keyword === "maxLength" && e.instancePath === "/description"),
+    );
   });
 });
 
@@ -160,16 +196,17 @@ describe("stamping", () => {
 });
 
 // npm as a script. Each request takes the next answer for its kind (metadata or tarball), and the
-// last answer repeats. An answer is a function, so every request gets a fresh Response.
+// last answer repeats. An answer is a function of the request's signal, so every request gets a
+// fresh Response, and a body can stall until the request's timeout aborts it.
 function fakeNpm({ metadata, tarball }) {
   const urls = [];
-  const take = (queue) => {
+  const take = (queue, signal) => {
     const answer = queue.length > 1 ? queue.shift() : queue[0];
-    return answer();
+    return answer(signal);
   };
-  const fetch = async (url) => {
+  const fetch = async (url, { signal } = {}) => {
     urls.push(url);
-    return url.endsWith(".tgz") ? take(tarball) : take(metadata);
+    return url.endsWith(".tgz") ? take(tarball, signal) : take(metadata, signal);
   };
   return { fetch, urls };
 }
@@ -180,6 +217,29 @@ const dropped = () => {
   throw new TypeError("fetch failed");
 };
 const tarballServed = () => new Response(new Uint8Array(8), { status: 200 });
+// A body that breaks off after four bytes, as a dropped connection does.
+const brokenOff = () =>
+  new Response(
+    new ReadableStream({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(4));
+        controller.error(new TypeError("terminated"));
+      },
+    }),
+    { status: 200 },
+  );
+const emptyBody = () => new Response(new Uint8Array(0), { status: 200 });
+// A body that is never sent. It errors only when the request's signal aborts, which is what fetch
+// does when the timeout passed to it runs out, body included.
+const stalled = (signal) =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        signal.addEventListener("abort", () => controller.error(signal.reason), { once: true });
+      },
+    }),
+    { status: 200 },
+  );
 
 // A clock the fake sleep advances: `now` is the elapsed time, `sleeps` every pause taken.
 function fakeClock() {
@@ -196,8 +256,14 @@ function fakeClock() {
 }
 
 describe("waiting for npm", () => {
-  const wait = (npm, clock) =>
-    waitForNpm(TARGET, { fetch: npm.fetch, sleep: clock.sleep, now: clock.now, log: () => {} });
+  const wait = (npm, clock, options = {}) =>
+    waitForNpm(TARGET, {
+      fetch: npm.fetch,
+      sleep: clock.sleep,
+      now: clock.now,
+      log: () => {},
+      ...options,
+    });
 
   it("returns at once when npm serves the metadata and the tarball", async () => {
     const npm = fakeNpm({ metadata: [serve(published())], tarball: [tarballServed] });
@@ -231,6 +297,37 @@ describe("waiting for npm", () => {
     const clock = fakeClock();
     await wait(npm, clock);
     assert.deepEqual(clock.sleeps, [20_000, 20_000, 20_000]);
+  });
+
+  it("waits through a tarball whose body breaks off, then takes the whole one", async () => {
+    const npm = fakeNpm({ metadata: [serve(published())], tarball: [brokenOff, tarballServed] });
+    const clock = fakeClock();
+    const answer = await wait(npm, clock);
+    assert.equal(answer.version, "1.3.0");
+    assert.deepEqual(clock.sleeps, [20_000]);
+    assert.equal(npm.urls.length, 4);
+  });
+
+  it("waits through a tarball with an empty body", async () => {
+    const npm = fakeNpm({ metadata: [serve(published())], tarball: [emptyBody, tarballServed] });
+    const clock = fakeClock();
+    await wait(npm, clock);
+    assert.deepEqual(clock.sleeps, [20_000]);
+  });
+
+  it("waits through a tarball whose body stalls past its timeout", async () => {
+    const npm = fakeNpm({ metadata: [serve(published())], tarball: [stalled, tarballServed] });
+    const clock = fakeClock();
+    await wait(npm, clock, { timeouts: { metadata: 1_000, tarball: 50 } });
+    assert.deepEqual(clock.sleeps, [20_000]);
+    assert.equal(npm.urls.length, 4);
+  });
+
+  it("waits through metadata whose body breaks off", async () => {
+    const npm = fakeNpm({ metadata: [brokenOff, serve(published())], tarball: [tarballServed] });
+    const clock = fakeClock();
+    await wait(npm, clock);
+    assert.deepEqual(clock.sleeps, [20_000]);
   });
 
   it("gives up at the limit, having asked for no longer than the limit", async () => {

@@ -24,7 +24,9 @@ import { parseArgs } from "node:util";
 const NPM = "https://registry.npmjs.org";
 const WAIT_LIMIT_MS = 25 * 60_000;
 const POLL_MS = 20_000;
-const REQUEST_TIMEOUT_MS = 30_000;
+// Each timeout covers its request's body as well as its headers. The tarball is about 7 MB, so its
+// limit allows for 58 KB/s.
+const TIMEOUTS_MS = { metadata: 30_000, tarball: 120_000 };
 // Semver's grammar, no leading zeros: the version is put into a URL, so only an exact X.Y.Z goes in.
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
@@ -78,48 +80,58 @@ export function stampListing(server, target, published) {
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// One GET. `{ response }` for a 200; `{ waiting }` for a 404, a 429, a 5xx or a request that fails.
-// Any other status is not something waiting can fix, so it throws.
-async function get(fetch, url) {
+// One GET, its body taken whole by `read` inside the request's timeout. `{ value }` once it has.
+// `{ waiting }` for a 404, a 429, a 5xx, a request that fails, or a body `read` cannot take whole (a
+// dropped connection, a timeout, an empty body). Any other status is not something waiting can fix,
+// so it throws.
+async function get(fetch, url, timeoutMs, read) {
   let response;
   try {
-    response = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
   } catch (error) {
     return { waiting: `${url}: ${error.message}` };
   }
-  if (response.status === 200) return { response };
-  await response.body?.cancel();
-  if (response.status === 404 || response.status === 429 || response.status >= 500) {
-    return { waiting: `${url}: HTTP ${response.status}` };
+  if (response.status !== 200) {
+    await response.body?.cancel();
+    if (response.status === 404 || response.status === 429 || response.status >= 500) {
+      return { waiting: `${url}: HTTP ${response.status}` };
+    }
+    throw new ListingError(`npm answered HTTP ${response.status} for ${url}`);
   }
-  throw new ListingError(`npm answered HTTP ${response.status} for ${url}`);
+  try {
+    return { value: await read(response) };
+  } catch (error) {
+    return { waiting: `${url}: the body did not arrive whole (${error.message})` };
+  }
 }
 
-// One look at npm: `{ published }` once the metadata and the tarball are both served, else
+// One look at npm: `{ published }` once the metadata and the tarball are both served whole, else
 // `{ waiting }` with what it is waiting for.
-async function attempt(fetch, target) {
-  const metadata = await get(fetch, `${NPM}/${encodeURIComponent(target.name)}/${target.version}`);
+async function attempt(fetch, target, timeouts) {
+  const metadata = await get(
+    fetch,
+    `${NPM}/${encodeURIComponent(target.name)}/${target.version}`,
+    timeouts.metadata,
+    async (response) => JSON.parse(await response.text()),
+  );
   if (metadata.waiting) return metadata;
-  let published;
-  try {
-    published = JSON.parse(await metadata.response.text());
-  } catch (error) {
-    return { waiting: `${NPM}: unreadable metadata (${error.message})` };
-  }
+  const { value: published } = metadata;
   checkPublished(published, target);
   const tarball = published.dist?.tarball;
   if (typeof tarball !== "string") {
     throw new ListingError(`npm's ${target.name}@${target.version} names no tarball`);
   }
-  const archive = await get(fetch, tarball);
+  const archive = await get(fetch, tarball, timeouts.tarball, async (response) => {
+    if ((await response.arrayBuffer()).byteLength === 0) throw new Error("the body is empty");
+  });
   if (archive.waiting) return archive;
-  await archive.response.body?.cancel();
   return { published };
 }
 
 /**
  * Waits until npm serves `target` (`{ name, version, mcpName }`) and its tarball, and returns npm's
- * metadata for it. Gives up after `limitMs`, having asked for no longer than that.
+ * metadata for it. Its pauses add up to at most `limitMs`; the last look can run past it by up to
+ * the tarball's timeout.
  */
 export async function waitForNpm(
   target,
@@ -130,11 +142,12 @@ export async function waitForNpm(
     log = console.error,
     limitMs = WAIT_LIMIT_MS,
     pollMs = POLL_MS,
+    timeouts = TIMEOUTS_MS,
   } = {},
 ) {
   const started = now();
   for (;;) {
-    const look = await attempt(fetch, target);
+    const look = await attempt(fetch, target, timeouts);
     if (look.published) return look.published;
     const waited = now() - started;
     if (waited >= limitMs) {

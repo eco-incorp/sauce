@@ -2283,17 +2283,21 @@ a later listing; a wrong listing is fixed by the next release. The script checks
 lists exactly one package, of `registryType` `npm` and the identifier the package's name, under the
 package's `mcpName`. It then waits for npm to serve that version's metadata and tarball, because npm
 accepts a publish before it serves it: for 1.3.0 the metadata came about eight minutes after the publish
-and the tarball about three minutes after that. The wait asks every 20 s for at most 25 minutes, inside
-the run's 45-minute limit. Only a 404 and a transient answer (429, a 5xx, a request that fails or times
-out) are waited on; a different name, version or `mcpName`, or any other status, fails at once. Only
+and the tarball about three minutes after that. The wait asks every 20 s for at most 25 minutes; the
+run's 60-minute limit covers that wait, its last look, the two downloads and mcp-publisher's own retry
+(the sum is in the comment above the job's `timeout-minutes`). Only a 404 and a transient answer (429,
+a 5xx, a request that fails or times out, or a body that does not arrive whole) are waited on; a
+different name, version or `mcpName`, or any other status, fails at once. Only
 then does the script write both versions into `server.json`. `mcp-publisher` is pinned by version and by
 the SHA-256 of its archive, checked before its Sigstore bundle and before extraction: the bundle shows
 who built the release, not which bytes.
 
-`publish` is not retried, because a retry after an accepted but unanswered publish comes back as a
-duplicate. CI runs `mcp-listing.test.mjs` on every pull request, which checks the committed `server.json`
-against `package.json`. The registry's `validate` posts to its live service, so only the listing run
-calls it.
+The workflow does not repeat `publish`, because a retry after an accepted but unanswered publish comes
+back as a duplicate. `mcp-publisher` retries inside that step, for up to 4 minutes (`--retry-timeout`),
+and only while the registry does not yet serve the npm version; any other failure stops at once. CI
+runs `mcp-listing.test.mjs` on every pull request, which checks the committed `server.json` against
+`package.json` and against the registry's schema (`.github/scripts/mcp-server.schema.json`, validated
+offline). The registry's `validate` posts to its live service, so only the listing run calls it.
 
 **Recovery of the listing.** A listing run that fails leaves the release complete: npm has the version,
 and the tag exists. Re-run that run ("Re-run failed jobs") when it can be re-run. Otherwise, or when the
