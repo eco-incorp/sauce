@@ -255,7 +255,7 @@ describeUpgraded("each Pot cooks on its own engine", () => {
         ...argv,
       );
 
-    it("a record names the engine of the Pot it is of, and an owner's Pot only with a chain to say; else the 1.4.0 engine", async () => {
+    it("a record names the engine of the Pot it is of, and an owner's Pot only with a chain to say; else the installed engine", async () => {
       const recorded = join(work, "recorded");
       const empty = join(work, "empty");
       const { pot, engine: legacyEngine } = local.legacy!;
@@ -299,7 +299,7 @@ describeUpgraded("each Pot cooks on its own engine", () => {
       expect(engineOf(chosen.data)).toBe(getAddress(legacyEngine));
       expect(onChain.stderr).toContain("needs another salt");
 
-      // Not recorded: the 1.4.0 engine, and the note says what an offline cook cannot know.
+      // Not recorded: the installed engine, and the note says what an offline cook cannot know.
       const unknown = await offline(empty, "--pot", pot);
       expect(unknown.code).toBe(0);
       expect(engineOf((JSON.parse(unknown.stdout) as Tx).data)).toBe(engine);
