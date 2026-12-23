@@ -705,6 +705,15 @@ for (const from of ["1.4.0", "1.5.0"]) {
           v12ReleaseSet()["kitchen-evm"].potProfileHash,
         );
       }, 180_000);
+
+      it("names the installed engine for each Pot it minted, fixed-Router and Shared ones too", () => {
+        // A CREATE3 release's Pots cook on the installed engine whichever Router they have; only a
+        // CREATE2 release (kitchen-evm 1.3.0) keeps its own engine for its Pots.
+        const installed = getAddress(v12EngineAddress());
+        for (const pot of [local.legacy!.pot, local.legacy!.fixedPot!, local.legacy!.sharedPot!]) {
+          expect(local.engineOf(pot)).toBe(installed);
+        }
+      });
     },
   );
 }

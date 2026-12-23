@@ -145,8 +145,9 @@ export interface LocalChain {
    */
   potOf(owner: Address, salt?: Hex): Address;
   /**
-   * The engine `pot` cooks on: the earlier release's for a Pot in `legacy.pots`, else the installed
-   * release's.
+   * The engine `pot` cooks on: a CREATE2 earlier release's for its Pot in `legacy.pots`, else the
+   * installed release's. A CREATE3 release's Pots cook on the installed one, whichever Router they
+   * have.
    */
   engineOf(pot: Address): Address;
   /**
@@ -159,6 +160,9 @@ export interface LocalChain {
     readonly router: Address;
     readonly pot: Address;
     readonly pots: Readonly<Record<Address, Address>>;
+    /** Whether that release is CREATE3 (kitchen-evm 1.4.0 on): its Pots cook on the installed
+     *  engine. */
+    readonly create3: boolean;
     /** From a chain that ran kitchen-evm 1.4.0: the DEPLOYER's fixed-Router and Shared Pot at the
      *  legacy salt, on the earlier Router for good. */
     readonly fixedPot?: Address;
@@ -335,13 +339,15 @@ export async function startChain(slug: string, requested: ChainOptions = {}): Pr
     engineOf: (pot) => {
       const is = (one: Address | undefined): boolean =>
         one !== undefined && getAddress(one) === getAddress(pot);
-      // Only a CREATE2 chain's Pots run on the engine of their own release; every Pot of a CREATE3
-      // release cooks on the installed one, whichever Router it has.
-      if (options.from === "1.4.0") return getAddress(v12EngineAddress());
+      // Only a CREATE2 release's Pots (kitchen-evm 1.3.0) cook on the engine of their own release.
+      if (
+        legacy !== undefined &&
+        !legacy.create3 &&
+        Object.values(legacy.pots).some((one) => is(one))
+      )
+        return legacy.engine;
 
-      return legacy !== undefined && Object.values(legacy.pots).some((one) => is(one))
-        ? legacy.engine
-        : getAddress(v12EngineAddress());
+      return getAddress(v12EngineAddress());
     },
     ...(legacy === undefined ? {} : { legacy }),
     ...(fixedPot === undefined ? {} : { fixedPot }),
