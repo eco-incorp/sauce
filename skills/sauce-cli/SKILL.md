@@ -672,7 +672,7 @@ owner and salt…`: the command read no chain, and the Pot store, which also kee
   for the owner and salt, so nothing offline says which of it and this package's Pot is theirs.
   Nothing was built, signed or funded (`sauce tx` with `--fund` or `--value` too, `sauce sign` and
   `--cancel`). Pass an RPC endpoint and the chain decides, or name the Pot with `--pot <address>`:
-  its engine then comes from the record when the record is that Pot's own. `sauce pot --offline`
+  a record of that Pot that is its own says which release made it, and its engine follows. `sauce pot --offline`
   prints both Pots under `candidates`, with the record's file, transaction and block hash, and
   builds nothing.
 - **A Pot with no owner** (exit 2, EVM). `Kitchen.deployPot reverts for the owner …`: the owner

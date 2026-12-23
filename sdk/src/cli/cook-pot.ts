@@ -4,12 +4,12 @@
  * already has a deployed Pot of an earlier release whose engine runs this SDK's programs there —
  * read off the chain when there is an endpoint.
  *
- * Every Kitchen release mints its own family of Pots, and a Pot cooks on the engine of the release
- * that minted it: an earlier engine refuses a later release's Pots and the other way round. So the
- * engine a cook names is the Pot's, never the installed release's by default. Where several earlier
- * Pots of the owner are deployed at a salt, the oldest release's wins: anyone may deploy an owner's
- * Pot (`Kitchen.deployPot(owner, salt)`), so a newer Pot another account deployed must never
- * displace a funded older one.
+ * Every Kitchen family of Pots has one engine: the installed release's for the current family
+ * (CREATE3, whichever Router a Pot was minted with), and an earlier family's own for a Pot placed
+ * before CREATE3, which the installed engine refuses. So the engine a cook names is the Pot's family's.
+ * Where several earlier Pots of the owner are deployed at a salt, the oldest release's wins: anyone
+ * may deploy an owner's Pot (`Kitchen.deployPot(owner, salt)`), so a newer Pot another account
+ * deployed must never displace a funded older one.
  *
  * Without an endpoint the chain cannot say, and the Pot store is no stand-in for it: it keeps what
  * landed on a fork or another network with the chain's id beside what landed on the chain
@@ -17,48 +17,32 @@
  * release's — the one mistake that can be undone, since a Kitchen of that release can still deploy
  * it — and where the store records an earlier release's Pot for the owner and salt, nothing is built
  * for either until the user names one (`--pot`) or gives an endpoint: `CookPot.stored`, and
- * {@link refuseUnchosen}. A Pot named by address takes its engine from the store only from a record
- * that is its own: the record's chain and Pot are the ones named, and it was read from the file its
- * Pot's name gives. Any other record is ignored, with a note naming its file, and a record that
- * cannot be read is a note, never an error.
+ * {@link refuseUnchosen}. A Pot named by address takes its release from the store only from a
+ * record that is its own: the record's chain and Pot are the ones named, and it was read from the
+ * file its Pot's name gives. The release that the record's Kitchen, owner and salt derive the Pot's
+ * address under gives its engine. Any other record is ignored, with a note naming its file, and a
+ * record that cannot be read is a note, never an error.
  */
-import { BaseError, getAddress, isAddress, type Address, type Hex, type PublicClient } from "viem";
+import { getAddress, isAddress, type Address, type Hex, type PublicClient } from "viem";
 
 import type { CanonicalChain } from "../chains/canonical.js";
-import {
-  engineRunsCompiler,
-  sdkCompilerVersion,
-  V12_RELEASE_SETS,
-  v12EngineAddress,
-  type V12ReleaseSet,
-} from "../deployments/index.js";
+import { sdkCompilerVersion, V12_RELEASE_SETS, v12EngineAddress } from "../deployments/index.js";
 import {
   potAddressIn,
-  potEngineOf,
   potFamilyEngine,
   potFamilyRunsCompiler,
-  potReleaseSet,
   v12DefaultPotFamily,
   v12PotFamilies,
   v12PredictPot,
   type PotFamily,
-  type PotKind,
   type PotRelease,
 } from "../deployments/pot.js";
-import { v12PotAbi } from "../evm/engine.js";
 import { CliError } from "./args.js";
-import { NOTHING_SENT, potState, requireReleasePot } from "./chain.js";
+import { potState, requireReleasePot } from "./chain.js";
 import type { PotInput } from "./commands.js"; // type-only: commands.ts imports this module
 import { keptPots } from "./keep.js";
 import { pathText, recordText, type PotStore, type StoredPot } from "./pot-store.js";
-import {
-  errorText,
-  evmRelease,
-  familyRelease,
-  recordKind,
-  recordPotRelease,
-  releaseText,
-} from "./pots.js";
+import { errorText, familyRelease, recordKind, recordPotRelease, releaseText } from "./pots.js";
 
 /**
  * An earlier release's Pot that the Pot store records for an owner and salt, and nothing offline
@@ -213,37 +197,14 @@ export function refuseUnchosen(chain: CanonicalChain, at: CookPot): void {
   );
 }
 
-/** The Router a Pot runs, as the Pot says: fixed at mint for a fixed-Router or Shared Pot. */
-async function potRouterOf(client: PublicClient, pot: Address): Promise<Address> {
-  try {
-    return getAddress(
-      await client.readContract({ address: pot, abi: v12PotAbi, functionName: "router" }),
-    );
-  } catch (error) {
-    const why = error instanceof BaseError ? error.shortMessage : "the request failed";
-    throw new CliError(`reading the Pot's router() failed: ${why}. ${NOTHING_SENT}`);
-  }
-}
-
-/** What a cook on a fixed-Router or Shared Pot of an earlier Router is told: its engine is its Router's. */
-const fixedRouterNote = (
-  pot: Address,
-  kind: PotKind,
-  router: Address,
-  engine: Address,
-  set: V12ReleaseSet,
-): string =>
-  `Pot ${pot} is a ${kind === "shared" ? "Shared" : "fixed-Router"} Pot whose Router, ${router}, was ` +
-  `fixed when it was minted: it runs only on the engine built for that Router, ${engine} ` +
-  `(${releaseText(evmRelease(set))}), and this cook names it.`;
-
 /**
  * The Pot `target` names on `chain`, with the engine its cooks run on. With a `client` the chain
  * decides: a Pot named by address is told its release from its owner, salt and Kitchen; one named
  * by owner and salt is the owner's deployed Pot of an earlier release, the oldest, or else the
- * installed release's. Without one, a Pot named by address takes its engine from the Pot store's
- * record of it, and an owner's Pot is the installed release's, unless the store records an earlier
- * one for them: then it is `stored`, and not chosen (see the header).
+ * installed release's. Without one, a Pot named by address takes its release from the Pot store's
+ * record of it, and its engine follows from that release; with no such record it is the installed
+ * engine, with a note. An owner's Pot is the installed release's, unless the store records an
+ * earlier one for them: then it is `stored`, and not chosen (see the header).
  */
 export async function cookPotOf(
   chain: CanonicalChain,
@@ -281,33 +242,14 @@ export async function cookPotOf(
       return { pot, engine: defaultEngine, family: fresh, deployed: false, notes: [] };
     }
     const found = await requireReleasePot(client, chain, pot);
-    // A fixed-Router or Shared Pot runs only on the engine built for the Router it was minted with,
-    // which the Pot says.
-    const router =
-      found.family.scheme === "create3" && found.kind !== "private"
-        ? await potRouterOf(client, pot)
-        : undefined;
-    let engine: Address;
-    try {
-      engine = potEngineOf(found.family, found.kind, router);
-    } catch (error) {
-      const why = error instanceof Error ? error.message : String(error);
-      throw new CliError(`${why}. ${NOTHING_SENT}`);
-    }
-    const set = potReleaseSet(found.family, found.kind, router);
 
     return {
       pot,
-      engine,
+      engine: potFamilyEngine(found.family),
       family: found.family,
       deployed: true,
       ...(state.owner === undefined ? {} : { owner: state.owner }),
-      notes:
-        found.family !== fresh
-          ? [familyNote(pot, found.family)]
-          : engine !== defaultEngine && router !== undefined && set !== undefined
-            ? [fixedRouterNote(pot, found.kind, router, engine, set)]
-            : [],
+      notes: found.family !== fresh ? [familyNote(pot, found.family)] : [],
     };
   }
 
@@ -371,15 +313,14 @@ export async function cookPotOf(
         engine: defaultEngine,
         notes: [
           `The cook names the current release's engine, ${defaultEngine}: offline, nothing says ` +
-            `which release minted ${pot}, and the Pot store holds no record of it. A Pot of an ` +
-            "earlier release runs only on its own engine, and a cook naming another reverts " +
-            "whole. Pass an RPC endpoint to check. A fixed-Router or Shared Pot runs only on the " +
-            "engine built for its Router.",
+            `which release minted ${pot}, and the Pot store holds no record of it. A Pot placed ` +
+            "before CREATE3 runs only on its own engine, and a cook naming another reverts whole. " +
+            "Pass an RPC endpoint to check.",
           ...notes,
         ],
       };
     }
-    const { family, kind } = release;
+    const { family } = release;
     if (!potFamilyRunsCompiler(family)) {
       throw new CliError(
         `${pot} on ${chain.slug} is a Pot of ${releaseText(familyRelease(family))}, as the Pot ` +
@@ -388,46 +329,12 @@ export async function cookPotOf(
       );
     }
 
-    // A record's engine decides only for a fixed-Router or Shared Pot of a CREATE3 family, whose
-    // engine is the one built for its Router, and only where it is one of the family's: a Pot whose
-    // Router can move cooks on its family's engine, offline as online, whatever an earlier SDK's
-    // record names. Which of the two a Pot is, is what its address says (`recordPotRelease`), never
-    // the record's `kind`, which an earlier SDK wrote wrong for a fixed-Router Pot it could not read.
-    const recorded = namedEngine(found!.file, notes);
-    if (family.scheme === "create3" && kind !== "private") {
-      const set = family.sets.find(
-        (one) =>
-          recorded !== undefined &&
-          one["v12-evm"].engine !== null &&
-          getAddress(one["v12-evm"].engine) === recorded,
-      );
-      if (set !== undefined && recorded !== undefined && engineRunsCompiler("evm", recorded)) {
-        return {
-          pot,
-          engine: recorded,
-          family,
-          notes: [
-            `The engine is the one the Pot store records for ${pot} in ${pathText(found!.file.path)} ` +
-              `(${releaseText(evmRelease(set))}).`,
-            ...notes,
-          ],
-        };
-      }
-
-      return {
-        pot,
-        engine: defaultEngine,
-        family,
-        notes: [
-          `The Pot store's record of ${pot} names no engine of its release family that runs ` +
-            `compiler ${sdkCompilerVersion()} output, so the cook names the current release's ` +
-            `engine, ${defaultEngine}. A fixed-Router or Shared Pot runs only on the engine built ` +
-            "for its Router, and a cook naming another reverts whole. Pass an RPC endpoint to check.",
-          ...notes,
-        ],
-      };
-    }
+    // The engine is the Pot's family's, whatever the record names: every Pot of the current family
+    // cooks on the installed engine, whichever Router it was minted with, and an earlier family's Pot
+    // on its own. The record's engine is only said, never used: an earlier SDK wrote it for the
+    // Router its Pot had, and a record is a file anyone can edit.
     const engine = potFamilyEngine(family);
+    const recorded = namedEngine(found!.file, notes);
     const where = `for ${pot} in ${pathText(found!.file.path)}`;
 
     return {
@@ -439,8 +346,9 @@ export async function cookPotOf(
           ? `The Pot store's record ${where} names no engine: the engine is ${engine}, its ` +
             `release's (${releaseText(familyRelease(family))}).`
           : recorded !== engine
-            ? `The Pot store's record of ${pot} names the engine ${recorded}; a Pot whose Router ` +
-              `can move cooks on ${engine}, offline as online.`
+            ? `The Pot store's record of ${pot} names the engine ${recorded}; this cook names ` +
+              `${engine}, the engine of ${releaseText(familyRelease(family))}, which cooks every ` +
+              "Pot of its family."
             : `The engine is the one the Pot store records ${where} ` +
               `(${releaseText(familyRelease(family))}).`,
         ...notes,

@@ -1393,9 +1393,12 @@ verbs from each command's `--help`. `pot-store.ts` is the Pot store, `~/.sauce/p
 (`--pots <dir>`): one owner-only `<chainId>/<pot>.json` per Pot, linked into place once, nothing
 read and written back; it imports only Node's modules, so `cli-pot-store.test.ts` runs it in
 child processes. Which Pot a cook names, and the engine it cooks on, is `cook-pot.ts`'s: a Pot given
-by address cooks on the engine built for it (`evm/engine.ts#potEngine`: the engine of the release that
-made it, and for a fixed-Router or Shared Pot the one whose release's `fixedRouter` is its `router()`,
-`deployments/pot.ts#potReleaseSet`); an owner (`--owner`, `--wallet`) means
+by address cooks on its Kitchen family's engine (`evm/engine.ts#potEngine`, `deployments/pot.ts#potFamilyEngine`:
+the installed engine for every Pot of the current CREATE3 family, whichever Router a fixed-Router or
+Shared Pot was minted with, and an earlier CREATE2 family's own engine for a Pot placed before CREATE3;
+`deployments/pot.ts#potReleaseSet` gives the release a record names: the one a fixed-Router or
+Shared Pot's Router belongs to, else the family's first set (nothing on chain says which release
+minted any other Pot)); an owner (`--owner`, `--wallet`) means
 the owner's deployed Pot of an earlier release whose engine runs this SDK's programs (`alsoRunsOn`;
 the oldest wins), else the installed release's CREATE3 Pot. Offline the chain cannot say, and the
 Pot store is no stand-in for it: it also keeps what landed on a fork or another network with the
@@ -1406,10 +1409,10 @@ the user names one (`--pot`) or gives an endpoint: `cook-pot.ts#refuseUnchosen` 
 `cookPotOf` in `txCommand` and in both of `sign.ts`'s commands, before any `--fund` transfer, the
 policy or a signature, and the MCP tools `sauce_tx` and `sauce_signed_cook` get it by calling them;
 `sauce pot --offline` and `sauce_pot` show both Pots and build nothing. A Pot given by address
-takes its engine from a record only when the record is its own: its chain and Pot are the ones
+takes its release from a record only when the record is its own: its chain and Pot are the ones
 named and `PotStore#filesOf` says it is `bound` (filed in its chain's directory under its Pot's
 name); any other record is ignored with a note naming its file, a record that cannot be read is a
-note, and with none the engine is the installed one, with a note (a record decides only for a fixed-Router or Shared Pot). A Pot's identity (the release families, an
+note, and with none the engine is the installed one, with a note. The release that the record's Kitchen, owner and salt derive the Pot's address under gives its engine. A Pot's identity (the release families, an
 address, which release made a Pot) is `deployments/pot.ts`'s alone, browser-safe and shared with
 `engine.ts`, the harnesses and the kit: `cli/pots.ts` keeps only records, stores and chain reads.
 `sauce pot` and the MCP `sauce_pot` say which Router a deployed Pot runs from one function,
@@ -2135,9 +2138,10 @@ one of those five methods to execute a program during its authenticated callback
 Router answers six V3 callback names (Uniswap, PancakeSwap, Algebra, Synthra, UnitFlow, HyperSwap)
 through one handler.
 
-The engine compiles in one fixed Router, so a Router release ships with an engine built for it. A
-fixed-Router or Shared Pot keeps its Router and runs only on its engine
-(`deployments/pot.ts#potReleaseSet`, `evm/engine.ts#potEngine`). Dynamic Pots move only by their
+A Router release ships with an engine built for its fixed Router, but the Kitchen family's engine
+cooks every Pot of the family: a fixed-Router or Shared Pot keeps its Router and cooks on the
+installed engine too (`evm/engine.ts#potEngine`). The 1.5.2 engine checks a Pot's address, not its
+Router; measured for the Routers of 1.4.0, 1.5.0 and 1.5.2, and not for any other Router. Dynamic Pots move only by their
 owner's `setRouter`. `potRouterUpdate` builds it, proposing only `v12RouterAddress()` where the
 Kitchen hands it out. The SDK never sends it, and no SDK text recommends it: that was the owner's
 call for the 1.2.0 rollout.

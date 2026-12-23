@@ -51,10 +51,11 @@ derived from a version.
 
 Pot addresses can change even within a 1.x release: kitchen-evm 1.1.0, 1.2.0 and 1.3.0 each changed
 the Pot address family. kitchen-evm 1.4.0 made new Pots CREATE3. Derive addresses with the SDK
-rather than from a version number. Existing Pots keep their address. A kitchen-evm 1.3.0 Pot, and a
-fixed-Router or Shared Pot, cook on the engine of their release where that engine runs the
-compiler's programs; a dynamic Pot of the current Kitchen, whichever release minted it, cooks on
-the installed engine. An upgrade does not move their funds or migrate them.
+rather than from a version number. Existing Pots keep their address. A Pot placed before CREATE3
+(kitchen-evm 1.3.0 and earlier) cooks on the engine of its release where that engine runs the
+compiler's programs; every Pot of the current Kitchen, dynamic, fixed-Router or Shared and whichever
+release minted it, cooks on the installed engine. An upgrade does not move their funds or migrate
+them.
 [Deployments](reference/deployments.md) lists the SDK's current
 release addresses.
 
@@ -150,6 +151,17 @@ No language change.
 
 ### SDK
 
+- **Changed (EVM): a fixed-Router or Shared Pot cooks on the installed engine, as every Pot of the
+  current Kitchen does.** Until now `potEngine`, the `sauce` command and the MCP server named the
+  engine built for the Router a fixed-Router or Shared Pot was minted with: one minted on
+  kitchen-evm 1.4.0's or 1.5.0's Router cooked on engine 1.4.0 or 1.5.0. Engine 1.5.2 cooks those
+  Pots too, so they now name it, as a dynamic Pot always did. This is for anyone who names an engine
+  for a cook or reads `potEngine`. No Pot moves, and a signed cook already signed is unaffected: its
+  signature names the engine it runs on, and that engine still runs the Pot. Someone who wants the
+  old engine still names it: a cook takes its engine as an argument, so pass the earlier release's
+  engine address (1.4.0's is `v12ReleaseSet("2.6.3")["v12-evm"].engine`).
+  `sauce pot list` prints the engine a cook on the Pot names now; its JSON, and `sauce_pot_list`,
+  give each record as it was written.
 - **Changed (`@eco-incorp/sauce/svm`):** `SvmProgramStops` gains `dlmmUnreserved`, the Meteora DLMM
   swaps whose units the first plan leaves out of its budget. `svmProgramStops` leaves the DLMM
   ceiling out of that first plan, so a concentrated-liquidity swap beside a DLMM swap is budgeted

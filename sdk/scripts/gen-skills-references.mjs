@@ -585,20 +585,21 @@ export async function skillsReferences(api, documented) {
           version,
           engine: row[component].engine,
           kitchenEvm: component === "v12-evm" ? kitchen.version : undefined,
-          // The Pots for which the SDK selects this engine.
+          // The Pots this engine cooks when a cook names it. The SDK names the installed engine for
+          // every CREATE3 Pot, so it selects none of these engines any more.
           pots:
             component === "v12-svm"
               ? "Solana Pots whose owner program is this engine"
               : kitchen.potProxyInitCodeHash === undefined
                 ? `kitchen-evm ${kitchen.version} Pots`
-                : `fixed-Router and Shared Pots whose Router is ${kitchen.fixedRouter}`,
+                : `Pots of kitchen-evm ${kitchen.version}, for a cook that names this engine`,
           // The same, for the skills' file, which keeps no version number.
           about:
             component === "v12-svm"
               ? "Solana Pots whose owner program is this engine"
               : kitchen.potProxyInitCodeHash === undefined
                 ? "The SDK selects this engine for Pots the Kitchen placed by CREATE2 just before it moved to CREATE3"
-                : `The SDK selects this engine for fixed-Router and Shared Pots on Router ${kitchen.fixedRouter}`,
+                : "The SDK no longer selects this engine: a cook that names it still runs the Pots of its release",
         };
       }),
   );
@@ -1548,7 +1549,7 @@ function renderDeploymentsJson(data) {
         fixedRouter: evm.fixedRouter,
         initCodeHash: evm.potInitCodeHash,
         about:
-          "Where the Kitchen deploys the Pot of an owner under a 32-byte salt, zero unless another is chosen. initCodeHash is what the Kitchen's potInitCodeHash() reports: keccak256 of the Pot's creation code. No Pot's address is CREATE2 under it: address says how a Pot is placed. A Pot keeps its address when a release changes the Router or the engine. A Pot the Kitchen placed by CREATE2 just before it moved to CREATE3 keeps its release's engine, and so does a fixed-Router or Shared Pot minted while the Kitchen handed out an earlier Router (earlierEngines). A fixed-Router or Shared Pot minted on the Router above cooks on the engine above, and so does every dynamic Pot placed by CREATE3, of any age.",
+          "Where the Kitchen deploys the Pot of an owner under a 32-byte salt, zero unless another is chosen. initCodeHash is what the Kitchen's potInitCodeHash() reports: keccak256 of the Pot's creation code. No Pot's address is CREATE2 under it: address says how a Pot is placed. A Pot keeps its address when a release changes the Router or the engine. A Pot the Kitchen placed by CREATE2, before it moved to CREATE3, keeps its release's engine (earlierEngines) if that engine runs this SDK's programs. On a chain, this SDK refuses any other CREATE2 Pot: the engine it was minted under does not run this SDK's programs. Every other Pot this SDK cooks runs on the engine above, whichever Router it was minted with: a fixed-Router or Shared Pot minted while the Kitchen handed out an earlier Router included, and every dynamic Pot placed by CREATE3, of any age.",
       },
       earlierEngines: data.deployments.earlier
         .filter((one) => one.component === "v12-evm")
@@ -1655,14 +1656,14 @@ function renderDeploymentsPage(data) {
           "Every Pot keeps its address when a release changes the Router or the engine. The engine a",
           "cook on it names depends on the Pot:",
           "",
-          "- A Pot the Kitchen placed by CREATE2 just before it moved to CREATE3 (kitchen-evm 1.3.0's), and",
-          "  a fixed-Router or Shared Pot minted with an earlier Router, keep the engine of their release.",
-          "  The SDK cooks each on the engine this table names.",
+          "- A Pot the Kitchen placed by CREATE2 just before it moved to CREATE3 (kitchen-evm 1.3.0's) keeps",
+          "  the engine of its release. The SDK cooks it on the engine this table names.",
           "- A Pot of a Kitchen release before that one (kitchen-evm 1.0.0 to 1.2.0), placed by CREATE2",
           "  too, is not in the table: its engine does not run this SDK's programs, and the SDK refuses",
           "  to cook it.",
-          "- Every other Pot of the current Kitchen, a dynamic Pot an earlier release minted included,",
-          "  cooks on the installed engine, whichever Router it runs.",
+          "- Every other Pot of the current Kitchen, dynamic, fixed-Router or Shared, whichever release",
+          "  minted it, cooks on the installed engine, whichever Router it runs. The engines of the earlier",
+          "  CREATE3 releases stay in the table for a cook that names them: they still run their Pots.",
           "",
           "| Engine | Version | Address | Its Pots |",
           "| --- | --- | --- | --- |",

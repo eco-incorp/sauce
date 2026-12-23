@@ -217,9 +217,9 @@ at for that owner. So `sauce tx` (with `--fund` or `--value` too) and `sauce sig
 too), and the MCP tools `sauce_tx` and `sauce_signed_cook`, build nothing for either.
 
 **Fix.** Pass an RPC endpoint, and the chain decides: the owner's deployed earlier release's Pot
-if there is one, else the current release's. Or name the Pot you mean with `--pot <address>`: its
-engine then comes from the record when the record is that Pot's own, else it is the current
-release's, with a note. `sauce pot --offline` prints both Pots with the record's file,
+if there is one, else the current release's. Or name the Pot you mean with `--pot <address>`: a
+record of that Pot that is its own says which release made it, and its engine follows; without one
+it is the current release's, with a note. `sauce pot --offline` prints both Pots with the record's file,
 transaction and block hash, and builds nothing.
 
 ## The command cannot reach the chain

@@ -33,7 +33,7 @@ import {
   type PublicClient,
 } from "viem";
 
-import { potEngineOf, v12DefaultPotFamily, v12PotRelease } from "../deployments/pot.js";
+import { potFamilyEngine, v12DefaultPotFamily, v12PotRelease } from "../deployments/pot.js";
 import { assertEngineRunsCompiler } from "../deployments/releases.js";
 import { v12RouterAddress } from "../deployments/v12-addresses.js";
 
@@ -709,19 +709,18 @@ export async function potRouterUpdate(
 }
 
 /**
- * The engine a cook on `pot` must name: its release's, and for a fixed-Router or Shared Pot the one
- * built for the Router it was minted with (the engine compiles in one fixed Router). Reads the Pot's
- * `kitchen`, `owner`, `userSalt` and `router` through `client`: four `readContract` calls, and no
- * code. Throws for an address no release this SDK knows derives, and for a fixed-Router or Shared
- * Pot whose Router no known release built an engine for. A dynamic Pot is never refused for its
- * Router: it cooks on its release's engine whichever Router it runs.
+ * The engine a cook on `pot` must name: the engine of the Kitchen family that minted it. Every Pot of
+ * the current family (CREATE3) names the installed engine, whichever Router it was minted with: a
+ * fixed-Router or Shared Pot minted on an earlier Router cooks on it too. A Pot of an earlier family
+ * (CREATE2, kitchen-evm 1.3.0 and before) names that family's own engine. Reads the Pot's `kitchen`,
+ * `owner` and `userSalt` through `client`: three `readContract` calls, and no code. Throws for an
+ * address no release this SDK knows derives.
  */
 export async function potEngine(client: PotRouterClient, pot: Address): Promise<Address> {
-  const [kitchen, owner, salt, router] = await Promise.all([
+  const [kitchen, owner, salt] = await Promise.all([
     client.readContract({ address: pot, abi: v12PotAbi, functionName: "kitchen" }),
     client.readContract({ address: pot, abi: v12PotAbi, functionName: "owner" }),
     client.readContract({ address: pot, abi: v12PotAbi, functionName: "userSalt" }),
-    client.readContract({ address: pot, abi: v12PotAbi, functionName: "router" }),
   ]);
   const found = v12PotRelease({ kitchen, owner, salt, pot });
   if (found === undefined) {
@@ -731,5 +730,5 @@ export async function potEngine(client: PotRouterClient, pot: Address): Promise<
     );
   }
 
-  return potEngineOf(found.family, found.kind, router);
+  return potFamilyEngine(found.family);
 }

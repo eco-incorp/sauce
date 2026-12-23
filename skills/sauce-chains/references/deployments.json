@@ -28,16 +28,16 @@
       "potProfileHash": "0xe3345ce578fbd14d4d70a82c1a29cd88d3091e0e8104e9b586d8ffd4318ed08b",
       "fixedRouter": "0x936f09FD42205fDCd2504A57Ea0fECC7E1e3CCd2",
       "initCodeHash": "0xc598af5a7e9690acef0ece61cf93e07735ab03ce9c03a7a682e7b0f1d4d295c0",
-      "about": "Where the Kitchen deploys the Pot of an owner under a 32-byte salt, zero unless another is chosen. initCodeHash is what the Kitchen's potInitCodeHash() reports: keccak256 of the Pot's creation code. No Pot's address is CREATE2 under it: address says how a Pot is placed. A Pot keeps its address when a release changes the Router or the engine. A Pot the Kitchen placed by CREATE2 just before it moved to CREATE3 keeps its release's engine, and so does a fixed-Router or Shared Pot minted while the Kitchen handed out an earlier Router (earlierEngines). A fixed-Router or Shared Pot minted on the Router above cooks on the engine above, and so does every dynamic Pot placed by CREATE3, of any age."
+      "about": "Where the Kitchen deploys the Pot of an owner under a 32-byte salt, zero unless another is chosen. initCodeHash is what the Kitchen's potInitCodeHash() reports: keccak256 of the Pot's creation code. No Pot's address is CREATE2 under it: address says how a Pot is placed. A Pot keeps its address when a release changes the Router or the engine. A Pot the Kitchen placed by CREATE2, before it moved to CREATE3, keeps its release's engine (earlierEngines) if that engine runs this SDK's programs. On a chain, this SDK refuses any other CREATE2 Pot: the engine it was minted under does not run this SDK's programs. Every other Pot this SDK cooks runs on the engine above, whichever Router it was minted with: a fixed-Router or Shared Pot minted while the Kitchen handed out an earlier Router included, and every dynamic Pot placed by CREATE3, of any age."
     },
     "earlierEngines": [
       {
         "address": "0x8c3DF550295f0F9975C5F0f3B017fF9982456c4a",
-        "about": "The SDK selects this engine for fixed-Router and Shared Pots on Router 0xBbBaB15200b9031fB7Fd31811Cb62b6F83DF24e6"
+        "about": "The SDK no longer selects this engine: a cook that names it still runs the Pots of its release"
       },
       {
         "address": "0x983C102aa6321187877530723dDF6921AB4861a6",
-        "about": "The SDK selects this engine for fixed-Router and Shared Pots on Router 0xcc5e707d3c063Faae1e0dAf2C6CBc2Fd076AE759"
+        "about": "The SDK no longer selects this engine: a cook that names it still runs the Pots of its release"
       },
       {
         "address": "0x0F50E5dB8d30c102f1da1301a1C8A06E06Fa0f67",

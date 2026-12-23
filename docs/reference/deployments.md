@@ -70,19 +70,19 @@ and the hashes, and `sauce pot --owner <address>` prints an owner's Pot.
 Every Pot keeps its address when a release changes the Router or the engine. The engine a
 cook on it names depends on the Pot:
 
-- A Pot the Kitchen placed by CREATE2 just before it moved to CREATE3 (kitchen-evm 1.3.0's), and
-  a fixed-Router or Shared Pot minted with an earlier Router, keep the engine of their release.
-  The SDK cooks each on the engine this table names.
+- A Pot the Kitchen placed by CREATE2 just before it moved to CREATE3 (kitchen-evm 1.3.0's) keeps
+  the engine of its release. The SDK cooks it on the engine this table names.
 - A Pot of a Kitchen release before that one (kitchen-evm 1.0.0 to 1.2.0), placed by CREATE2
   too, is not in the table: its engine does not run this SDK's programs, and the SDK refuses
   to cook it.
-- Every other Pot of the current Kitchen, a dynamic Pot an earlier release minted included,
-  cooks on the installed engine, whichever Router it runs.
+- Every other Pot of the current Kitchen, dynamic, fixed-Router or Shared, whichever release
+  minted it, cooks on the installed engine, whichever Router it runs. The engines of the earlier
+  CREATE3 releases stay in the table for a cook that names them: they still run their Pots.
 
 | Engine | Version | Address | Its Pots |
 | --- | --- | --- | --- |
-| EVM engine, `v12-evm` | 1.5.0 | `0x8c3DF550295f0F9975C5F0f3B017fF9982456c4a` | fixed-Router and Shared Pots whose Router is 0xBbBaB15200b9031fB7Fd31811Cb62b6F83DF24e6 |
-| EVM engine, `v12-evm` | 1.4.0 | `0x983C102aa6321187877530723dDF6921AB4861a6` | fixed-Router and Shared Pots whose Router is 0xcc5e707d3c063Faae1e0dAf2C6CBc2Fd076AE759 |
+| EVM engine, `v12-evm` | 1.5.0 | `0x8c3DF550295f0F9975C5F0f3B017fF9982456c4a` | Pots of kitchen-evm 1.5.0, for a cook that names this engine |
+| EVM engine, `v12-evm` | 1.4.0 | `0x983C102aa6321187877530723dDF6921AB4861a6` | Pots of kitchen-evm 1.4.0, for a cook that names this engine |
 | EVM engine, `v12-evm` | 1.3.0 | `0x0F50E5dB8d30c102f1da1301a1C8A06E06Fa0f67` | kitchen-evm 1.3.0 Pots |
 | Solana engine, `v12-svm` | 1.4.0 | `53eS7GGeU9QPaGCUmHgDSToPf61sLwGZqBGLG9JT2nSW` | Solana Pots whose owner program is this engine |
 
