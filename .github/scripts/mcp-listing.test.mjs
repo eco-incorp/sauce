@@ -1,0 +1,271 @@
+// Run with `node --test .github/scripts/mcp-listing.test.mjs` (CI's `checks` job does). No network and
+// no secret: npm is a fake `fetch` that answers from a script, and time is a counter that the fake
+// `sleep` advances. The expected values are written out, not derived from the code under test.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, it } from "node:test";
+import { checkListing, stampListing, waitForNpm } from "./mcp-listing.mjs";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const committedServer = JSON.parse(readFileSync(join(root, "server.json"), "utf8"));
+const committedPackage = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+
+const TARGET = {
+  name: "@eco-incorp/sauce",
+  version: "1.3.0",
+  mcpName: "io.github.eco-incorp/sauce",
+};
+
+const published = (overrides = {}) => ({
+  name: "@eco-incorp/sauce",
+  version: "1.3.0",
+  mcpName: "io.github.eco-incorp/sauce",
+  dist: { tarball: "https://registry.npmjs.org/@eco-incorp/sauce/-/sauce-1.3.0.tgz" },
+  ...overrides,
+});
+
+// A listing as the registry job would have it, with a second package when asked.
+const listing = (edit = () => {}) => {
+  const server = structuredClone(committedServer);
+  edit(server);
+  return server;
+};
+
+describe("the committed listing agrees with package.json", () => {
+  it("is one npm package, its identifier the package name, under the package's mcpName", () => {
+    checkListing(committedServer, {
+      name: committedPackage.name,
+      mcpName: committedPackage.mcpName,
+    });
+  });
+});
+
+describe("a listing that does not match its package is refused", () => {
+  const target = { name: "@eco-incorp/sauce", mcpName: "io.github.eco-incorp/sauce" };
+
+  it("names another server than the package's mcpName", () => {
+    assert.throws(
+      () =>
+        checkListing(
+          listing((s) => (s.name = "io.github.other/sauce")),
+          target,
+        ),
+      {
+        message:
+          "server.json is named io.github.other/sauce, not package.json's mcpName io.github.eco-incorp/sauce",
+      },
+    );
+  });
+
+  it("lists a second package", () => {
+    assert.throws(
+      () =>
+        checkListing(
+          listing((s) => s.packages.push({ ...s.packages[0] })),
+          target,
+        ),
+      { message: "server.json must list exactly one package, found 2" },
+    );
+  });
+
+  it("lists a package of another registry type", () => {
+    assert.throws(
+      () =>
+        checkListing(
+          listing((s) => (s.packages[0].registryType = "pypi")),
+          target,
+        ),
+      { message: "server.json's package is pypi, not npm" },
+    );
+  });
+
+  it("lists another npm package", () => {
+    assert.throws(
+      () =>
+        checkListing(
+          listing((s) => (s.packages[0].identifier = "@eco-incorp/other")),
+          target,
+        ),
+      { message: "server.json's package is @eco-incorp/other, not @eco-incorp/sauce" },
+    );
+  });
+});
+
+describe("stamping", () => {
+  it("sets both versions to the published one, and changes nothing else", () => {
+    const stamped = stampListing(committedServer, TARGET, published());
+    assert.equal(stamped.version, "1.3.0");
+    assert.equal(stamped.packages[0].version, "1.3.0");
+    const unstamped = {
+      ...stamped,
+      version: committedServer.version,
+      packages: stamped.packages.map((pkg) => ({
+        ...pkg,
+        version: committedServer.packages[0].version,
+      })),
+    };
+    assert.deepEqual(unstamped, committedServer);
+  });
+
+  it("refuses npm's answer for another package", () => {
+    assert.throws(
+      () => stampListing(committedServer, TARGET, published({ name: "@other/sauce" })),
+      { message: "npm answered @other/sauce, not @eco-incorp/sauce" },
+    );
+  });
+
+  it("refuses npm's answer for another version", () => {
+    assert.throws(() => stampListing(committedServer, TARGET, published({ version: "1.2.9" })), {
+      message: "npm answered @eco-incorp/sauce@1.2.9, not 1.3.0",
+    });
+  });
+
+  it("refuses an npm version whose mcpName is another server", () => {
+    assert.throws(
+      () =>
+        stampListing(committedServer, TARGET, published({ mcpName: "io.github.someone/sauce" })),
+      /has mcpName io\.github\.someone\/sauce, not io\.github\.eco-incorp\/sauce/,
+    );
+  });
+
+  it("refuses an npm version that predates mcpName", () => {
+    assert.throws(
+      () => stampListing(committedServer, TARGET, published({ mcpName: undefined })),
+      /has mcpName none, not io\.github\.eco-incorp\/sauce/,
+    );
+  });
+
+  it("refuses a listing with a second, or another, package even when npm's answer matches", () => {
+    assert.throws(
+      () =>
+        stampListing(
+          listing((s) => s.packages.push({ ...s.packages[0] })),
+          TARGET,
+          published(),
+        ),
+      { message: "server.json must list exactly one package, found 2" },
+    );
+    assert.throws(
+      () =>
+        stampListing(
+          listing((s) => (s.packages[0].identifier = "@eco-incorp/other")),
+          TARGET,
+          published(),
+        ),
+      { message: "server.json's package is @eco-incorp/other, not @eco-incorp/sauce" },
+    );
+  });
+});
+
+// npm as a script. Each request takes the next answer for its kind (metadata or tarball), and the
+// last answer repeats. An answer is a function, so every request gets a fresh Response.
+function fakeNpm({ metadata, tarball }) {
+  const urls = [];
+  const take = (queue) => {
+    const answer = queue.length > 1 ? queue.shift() : queue[0];
+    return answer();
+  };
+  const fetch = async (url) => {
+    urls.push(url);
+    return url.endsWith(".tgz") ? take(tarball) : take(metadata);
+  };
+  return { fetch, urls };
+}
+
+const serve = (body) => () => new Response(JSON.stringify(body), { status: 200 });
+const reply = (status) => () => new Response("", { status });
+const dropped = () => {
+  throw new TypeError("fetch failed");
+};
+const tarballServed = () => new Response(new Uint8Array(8), { status: 200 });
+
+// A clock the fake sleep advances: `now` is the elapsed time, `sleeps` every pause taken.
+function fakeClock() {
+  let elapsed = 0;
+  const sleeps = [];
+  return {
+    now: () => elapsed,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      elapsed += ms;
+    },
+    sleeps,
+  };
+}
+
+describe("waiting for npm", () => {
+  const wait = (npm, clock) =>
+    waitForNpm(TARGET, { fetch: npm.fetch, sleep: clock.sleep, now: clock.now, log: () => {} });
+
+  it("returns at once when npm serves the metadata and the tarball", async () => {
+    const npm = fakeNpm({ metadata: [serve(published())], tarball: [tarballServed] });
+    const clock = fakeClock();
+    const answer = await wait(npm, clock);
+    assert.equal(answer.version, "1.3.0");
+    assert.deepEqual(clock.sleeps, []);
+    assert.equal(npm.urls.length, 2);
+  });
+
+  it("waits through a 404 for the metadata, then returns", async () => {
+    const npm = fakeNpm({ metadata: [reply(404), serve(published())], tarball: [tarballServed] });
+    const clock = fakeClock();
+    await wait(npm, clock);
+    assert.deepEqual(clock.sleeps, [20_000]);
+  });
+
+  it("waits while the metadata is served and the tarball is still a 404", async () => {
+    const npm = fakeNpm({ metadata: [serve(published())], tarball: [reply(404), tarballServed] });
+    const clock = fakeClock();
+    await wait(npm, clock);
+    assert.deepEqual(clock.sleeps, [20_000]);
+    assert.equal(npm.urls.length, 4);
+  });
+
+  it("waits through a dropped connection, a 503 and a 429", async () => {
+    const npm = fakeNpm({
+      metadata: [dropped, reply(503), reply(429), serve(published())],
+      tarball: [tarballServed],
+    });
+    const clock = fakeClock();
+    await wait(npm, clock);
+    assert.deepEqual(clock.sleeps, [20_000, 20_000, 20_000]);
+  });
+
+  it("gives up at the limit, having asked for no longer than the limit", async () => {
+    const npm = fakeNpm({ metadata: [reply(404)], tarball: [tarballServed] });
+    const clock = fakeClock();
+    await assert.rejects(
+      wait(npm, clock),
+      /npm still does not serve @eco-incorp\/sauce@1\.3\.0 after 25 minutes \(last answer: .*HTTP 404\)/,
+    );
+    assert.equal(
+      clock.sleeps.reduce((sum, ms) => sum + ms, 0),
+      25 * 60_000,
+    );
+    assert.equal(npm.urls.length, 76);
+  });
+
+  it("fails at once when npm serves another name, version or mcpName", async () => {
+    const wrong = [
+      published({ name: "@other/sauce" }),
+      published({ version: "1.2.9" }),
+      published({ mcpName: "io.github.someone/sauce" }),
+    ];
+    for (const body of wrong) {
+      const npm = fakeNpm({ metadata: [serve(body)], tarball: [tarballServed] });
+      const clock = fakeClock();
+      await assert.rejects(wait(npm, clock), /npm answered|has mcpName/);
+      assert.deepEqual(clock.sleeps, []);
+      assert.equal(npm.urls.length, 1);
+    }
+  });
+
+  it("fails at once on an answer no wait can change", async () => {
+    const npm = fakeNpm({ metadata: [reply(403)], tarball: [tarballServed] });
+    const clock = fakeClock();
+    await assert.rejects(wait(npm, clock), /npm answered HTTP 403/);
+    assert.deepEqual(clock.sleeps, []);
+  });
+});

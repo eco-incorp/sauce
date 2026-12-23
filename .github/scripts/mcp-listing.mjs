@@ -1,0 +1,182 @@
+#!/usr/bin/env node
+// Stamps the Sauce MCP server's registry listing (server.json) for one published npm version, once
+// npm serves that version. `publish-mcp.yml` runs it from the release's own tag, so the listing and
+// this script are the ones that were released. No dependencies and no secret.
+//
+//   node .github/scripts/mcp-listing.mjs --version X.Y.Z
+//
+// It reads package.json (`name`, `mcpName`) and server.json, and checks that the listing is exactly
+// one npm package, its identifier the package name, under `mcpName`. It then waits until npm serves
+// X.Y.Z's metadata and its tarball, checks that npm's answer names the same package, version and
+// mcpName, and only then writes both versions into server.json. Nothing else in the listing changes.
+//
+// WAITING. npm accepts a publish before it serves it: for 1.3.0 the metadata appeared about eight
+// minutes after the publish and the tarball about three minutes after that. So npm is asked every
+// 20 s, for at most 25 minutes. Only a 404 and a transient answer (429, 5xx, a request that fails,
+// or times out, or a body that does not arrive whole) are waited on. Anything else fails at once,
+// including a different name, version or mcpName, because waiting cannot change those.
+//
+// The fetch, the sleep and the clock are parameters, so the tests need neither network nor time.
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const NPM = "https://registry.npmjs.org";
+const WAIT_LIMIT_MS = 25 * 60_000;
+const POLL_MS = 20_000;
+const REQUEST_TIMEOUT_MS = 30_000;
+// Semver's grammar, no leading zeros: the version is put into a URL, so only an exact X.Y.Z goes in.
+const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+export class ListingError extends Error {}
+
+/** Throws unless `server` lists exactly one npm package, `name`, and is named `mcpName`. */
+export function checkListing(server, { name, mcpName }) {
+  if (server.name !== mcpName) {
+    throw new ListingError(
+      `server.json is named ${server.name}, not package.json's mcpName ${mcpName}`,
+    );
+  }
+  const packages = server.packages ?? [];
+  if (packages.length !== 1) {
+    throw new ListingError(`server.json must list exactly one package, found ${packages.length}`);
+  }
+  const [{ registryType, identifier }] = packages;
+  if (registryType !== "npm") {
+    throw new ListingError(`server.json's package is ${registryType}, not npm`);
+  }
+  if (identifier !== name) {
+    throw new ListingError(`server.json's package is ${identifier}, not ${name}`);
+  }
+}
+
+/** Throws unless npm's answer for `version` is this package at that version, under `mcpName`. */
+export function checkPublished(published, { name, version, mcpName }) {
+  if (published.name !== name) {
+    throw new ListingError(`npm answered ${published.name}, not ${name}`);
+  }
+  if (published.version !== version) {
+    throw new ListingError(`npm answered ${name}@${published.version}, not ${version}`);
+  }
+  if (published.mcpName !== mcpName) {
+    throw new ListingError(
+      `npm's ${name}@${version} has mcpName ${published.mcpName ?? "none"}, not ${mcpName}: release a version that carries it first`,
+    );
+  }
+}
+
+/** server.json for the published version: both versions set to it, nothing else changed. */
+export function stampListing(server, target, published) {
+  checkPublished(published, target);
+  checkListing(server, target);
+  return {
+    ...server,
+    version: target.version,
+    packages: server.packages.map((pkg) => ({ ...pkg, version: target.version })),
+  };
+}
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// One GET. `{ response }` for a 200; `{ waiting }` for a 404, a 429, a 5xx or a request that fails.
+// Any other status is not something waiting can fix, so it throws.
+async function get(fetch, url) {
+  let response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch (error) {
+    return { waiting: `${url}: ${error.message}` };
+  }
+  if (response.status === 200) return { response };
+  await response.body?.cancel();
+  if (response.status === 404 || response.status === 429 || response.status >= 500) {
+    return { waiting: `${url}: HTTP ${response.status}` };
+  }
+  throw new ListingError(`npm answered HTTP ${response.status} for ${url}`);
+}
+
+// One look at npm: `{ published }` once the metadata and the tarball are both served, else
+// `{ waiting }` with what it is waiting for.
+async function attempt(fetch, target) {
+  const metadata = await get(fetch, `${NPM}/${encodeURIComponent(target.name)}/${target.version}`);
+  if (metadata.waiting) return metadata;
+  let published;
+  try {
+    published = JSON.parse(await metadata.response.text());
+  } catch (error) {
+    return { waiting: `${NPM}: unreadable metadata (${error.message})` };
+  }
+  checkPublished(published, target);
+  const tarball = published.dist?.tarball;
+  if (typeof tarball !== "string") {
+    throw new ListingError(`npm's ${target.name}@${target.version} names no tarball`);
+  }
+  const archive = await get(fetch, tarball);
+  if (archive.waiting) return archive;
+  await archive.response.body?.cancel();
+  return { published };
+}
+
+/**
+ * Waits until npm serves `target` (`{ name, version, mcpName }`) and its tarball, and returns npm's
+ * metadata for it. Gives up after `limitMs`, having asked for no longer than that.
+ */
+export async function waitForNpm(
+  target,
+  {
+    fetch = globalThis.fetch,
+    sleep = pause,
+    now = Date.now,
+    log = console.error,
+    limitMs = WAIT_LIMIT_MS,
+    pollMs = POLL_MS,
+  } = {},
+) {
+  const started = now();
+  for (;;) {
+    const look = await attempt(fetch, target);
+    if (look.published) return look.published;
+    const waited = now() - started;
+    if (waited >= limitMs) {
+      throw new ListingError(
+        `npm still does not serve ${target.name}@${target.version} after ${limitMs / 60_000} minutes (last answer: ${look.waiting}). Once npm serves it, dispatch Publish to MCP Registry on main with ${target.version}.`,
+      );
+    }
+    const delay = Math.min(pollMs, limitMs - waited);
+    log(
+      `npm does not serve ${target.name}@${target.version} yet (${look.waiting}); checking again in ${delay / 1000} s`,
+    );
+    await sleep(delay);
+  }
+}
+
+async function main(argv) {
+  const { values } = parseArgs({
+    args: argv,
+    options: { version: { type: "string" } },
+    strict: true,
+  });
+  const version = values.version ?? "";
+  if (!VERSION.test(version)) {
+    throw new ListingError("usage: node .github/scripts/mcp-listing.mjs --version X.Y.Z");
+  }
+  const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+  const server = JSON.parse(readFileSync("server.json", "utf8"));
+  const target = { name: pkg.name, version, mcpName: pkg.mcpName };
+  checkListing(server, target);
+  const published = await waitForNpm(target);
+  writeFileSync(
+    "server.json",
+    `${JSON.stringify(stampListing(server, target, published), null, 2)}\n`,
+  );
+  console.error(`server.json lists ${target.name}@${version} as ${target.mcpName}`);
+}
+
+// Resolved on both sides: a symlinked workspace path (macOS /tmp) would otherwise never match and
+// the script would exit 0 having done nothing.
+if (realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error instanceof ListingError ? `::error::${error.message}` : error);
+    process.exitCode = 1;
+  });
+}
