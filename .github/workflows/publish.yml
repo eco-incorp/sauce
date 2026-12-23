@@ -40,11 +40,12 @@ name: Publish
 #
 # RECOVERY, THE LISTING. A listing run that fails leaves the release complete: npm has the version and
 # the tag exists. Re-run that listing run ("Re-run failed jobs"), or, if it can no longer be re-run,
-# start **Publish to MCP Registry** on `main` with the version; the listing reads the release's tag,
-# not `main`. If `mcp-listing` in this run could not start the listing, its warning in this run's
-# summary says so. This run is green and will not start it again, so start the listing by hand the same
-# way. A retry after the registry accepted the version, but the listing run lost its answer, fails as a
-# duplicate while the listing is live: check the listing first (CLAUDE.md, "Official MCP Registry").
+# start **Publish to MCP Registry** on `main` with the version. The listing runs `main`'s script and reads
+# only the release's `server.json` and `package.json` from its tag. If `mcp-listing` in this run could not
+# start the listing, its warning in this run's summary says so. This run is green and will not start it
+# again, so start the listing by hand the same way. A retry after the registry accepted the version, but
+# the listing run lost its answer, fails as a duplicate while the listing is live: check the listing first
+# (CLAUDE.md, "Official MCP Registry").
 #
 # Publishes to PUBLIC npmjs.com ONLY (auth: NPM_TOKEN).
 #
