@@ -160,7 +160,8 @@ No language change.
   signature names the engine it runs on, and that engine still runs the Pot. Someone who wants the
   old engine still names it: a cook takes its engine as an argument, so pass the earlier release's
   engine address (1.4.0's is `v12ReleaseSet("2.6.3")["v12-evm"].engine`).
-  `sauce pot list` shows the engine a cook on the Pot names now.
+  `sauce pot list` prints the engine a cook on the Pot names now; its JSON, and `sauce_pot_list`,
+  give each record as it was written.
 - **Changed (`@eco-incorp/sauce/svm`):** `SvmProgramStops` gains `dlmmUnreserved`, the Meteora DLMM
   swaps whose units the first plan leaves out of its budget. `svmProgramStops` leaves the DLMM
   ceiling out of that first plan, so a concentrated-liquidity swap beside a DLMM swap is budgeted
