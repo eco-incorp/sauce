@@ -75,7 +75,6 @@ for (const from of Object.keys(EARLIER)) {
     );
   }
 }
-const describeSwitched = RUNTIME_HEX_PATH ? describe : describe.skip;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const json = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8")) as T;
@@ -204,6 +203,8 @@ const deployPool = async (
 };
 
 for (const from of Object.keys(EARLIER) as Array<keyof typeof EARLIER>) {
+  const describeSwitched =
+    RUNTIME_HEX_PATH && hasLegacyArtifacts("evm", from) ? describe : describe.skip;
   describeSwitched(
     `a chain switched from kitchen-evm ${from} cooks each Pot on the installed engine`,
     () => {
@@ -528,6 +529,24 @@ for (const from of Object.keys(EARLIER) as Array<keyof typeof EARLIER>) {
           const at = await pool(UNISWAP);
           for (const row of rows) {
             expect([row.name, await swapOn(row, at, E2)]).toEqual([row.name, PAID]);
+          }
+        }, 180_000);
+
+        it("on the earlier engine, the legacy fixed and Shared Pots pay the V3 pool their Router answers, and a try call on the one it does not returns 0", async () => {
+          const uniswap = await pool(UNISWAP);
+          const hyperswap = await pool(HYPERSWAP);
+          const [, legacyFixed, legacyShared] = rows as [Row, Row, Row, Row, Row];
+          // Their Router is R1: it answers HyperSwap's callback only from kitchen-evm 1.5.0 on.
+          const hyperswapPaid = OLD_ANSWERS_HYPERSWAP ? PAID : UNTOUCHED;
+          const hyperswapTry = OLD_ANSWERS_HYPERSWAP ? PAID : { ...UNTOUCHED, status: "success" };
+          const hyperswapOut = OLD_ANSWERS_HYPERSWAP ? 2n * AMOUNT_IN : 0n;
+          for (const row of [legacyFixed!, legacyShared!]) {
+            expect([row.name, await swapOn(row, uniswap, E1)]).toEqual([row.name, PAID]);
+            expect([row.name, await swapOn(row, hyperswap, E1)]).toEqual([row.name, hyperswapPaid]);
+            expect([row.name, await swapOn(row, hyperswap, E1, true, hyperswapOut)]).toEqual([
+              row.name,
+              hyperswapTry,
+            ]);
           }
         }, 180_000);
       });

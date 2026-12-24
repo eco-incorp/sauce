@@ -73,8 +73,8 @@ cook on it names depends on the Pot:
 - A Pot the Kitchen placed by CREATE2 just before it moved to CREATE3 (kitchen-evm 1.3.0's) keeps
   the engine of its release. The SDK cooks it on the engine this table names.
 - A Pot of a Kitchen release before that one (kitchen-evm 1.0.0 to 1.2.0), placed by CREATE2
-  too, is not in the table: its engine does not run this SDK's programs, and the SDK refuses
-  to cook it.
+  too, is not in the table: its engine does not run this SDK's programs, and the `sauce` command
+  and the MCP server refuse to cook it once its release is known.
 - Every other Pot of the current Kitchen, dynamic, fixed-Router or Shared, whichever release
   minted it, cooks on the installed engine, whichever Router it runs. The engines of the earlier
   CREATE3 releases stay in the table for a cook that names them: they still run their Pots.

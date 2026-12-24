@@ -712,9 +712,13 @@ export async function potRouterUpdate(
  * The engine a cook on `pot` must name: the engine of the Kitchen family that minted it. Every Pot of
  * the current family (CREATE3) names the installed engine, whichever Router it was minted with: a
  * fixed-Router or Shared Pot minted on an earlier Router cooks on it too. A Pot of an earlier family
- * (CREATE2, kitchen-evm 1.3.0 and before) names that family's own engine. Reads the Pot's `kitchen`,
- * `owner` and `userSalt` through `client`: three `readContract` calls, and no code. Throws for an
- * address no release this SDK knows derives.
+ * (CREATE2, kitchen-evm 1.0.0 to 1.3.0) names that family's own engine, which runs this SDK's programs
+ * only for 1.3.0. The `sauce` command and the MCP server refuse a cook on a 1.0.0 to 1.2.0 Pot once
+ * they know its release. This function names its engine all the same: a kitchen-evm 1.2.0 Pot gets
+ * 1.2.0's engine and does not throw. It reads the Pot's `kitchen`, `owner` and `userSalt` through
+ * `client`: three `readContract` calls, and no code. It throws for an address no release this SDK
+ * knows derives. Neither the choice of a cook's engine nor engine 1.5.2 checks which Router a
+ * fixed-Router or Shared Pot has: whoever relies on one reads `router()` on the Pot.
  */
 export async function potEngine(client: PotRouterClient, pot: Address): Promise<Address> {
   const [kitchen, owner, salt] = await Promise.all([

@@ -187,10 +187,11 @@ export const v12DefaultPotFamily = (): PotFamily =>
   v12PotFamilies().find((family) => family.sets[0] === v12ReleaseSet())!;
 
 /**
- * The engine every Pot of `family` cooks on: the family's first set's. A CREATE3 family's first set is
+ * The engine a Pot of `family` names: the family's first set's. A CREATE3 family's first set is
  * the installed release's, so every Pot of the current Kitchen family (dynamic, fixed-Router and
- * Shared, whichever Router it was minted with) cooks on the installed engine; a CREATE2 family (up to
- * kitchen-evm 1.3.0) keeps its own release's.
+ * Shared, whichever Router it was minted with) cooks on the installed engine; a CREATE2 family
+ * (kitchen-evm 1.0.0 to 1.3.0) names its own release's, which runs this SDK's programs only for 1.3.0:
+ * `cookPotOf` refuses a cook on a 1.0.0 to 1.2.0 Pot once its release is known.
  */
 export function potFamilyEngine(family: PotFamily): Address {
   const engine = family.sets[0]!["v12-evm"].engine;

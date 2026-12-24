@@ -1395,7 +1395,9 @@ read and written back; it imports only Node's modules, so `cli-pot-store.test.ts
 child processes. Which Pot a cook names, and the engine it cooks on, is `cook-pot.ts`'s: a Pot given
 by address cooks on its Kitchen family's engine (`evm/engine.ts#potEngine`, `deployments/pot.ts#potFamilyEngine`:
 the installed engine for every Pot of the current CREATE3 family, whichever Router a fixed-Router or
-Shared Pot was minted with, and an earlier CREATE2 family's own engine for a Pot placed before CREATE3;
+Shared Pot was minted with, and an earlier CREATE2 family's own engine for a Pot placed before CREATE3
+(refused by the `sauce` command and the MCP server once its release is known, for kitchen-evm
+1.0.0 to 1.2.0, whose engines do not run this SDK's programs);
 `deployments/pot.ts#potReleaseSet` gives the release a record names: the one a fixed-Router or
 Shared Pot's Router belongs to, else the family's first set (nothing on chain says which release
 minted any other Pot)); an owner (`--owner`, `--wallet`) means

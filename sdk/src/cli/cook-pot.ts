@@ -204,7 +204,9 @@ export function refuseUnchosen(chain: CanonicalChain, at: CookPot): void {
  * installed release's. Without one, a Pot named by address takes its release from the Pot store's
  * record of it, and its engine follows from that release; with no such record it is the installed
  * engine, with a note. An owner's Pot is the installed release's, unless the store records an
- * earlier one for them: then it is `stored`, and not chosen (see the header).
+ * earlier one for them: then it is `stored`, and not chosen (see the header). Neither the choice of
+ * a cook's engine nor engine 1.5.2 checks which Router a fixed-Router or Shared Pot has: whoever
+ * relies on one reads `router()` on the Pot.
  */
 export async function cookPotOf(
   chain: CanonicalChain,

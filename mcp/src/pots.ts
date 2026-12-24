@@ -62,10 +62,11 @@ export function registerPotTools(server: McpServer, context: ToolContext, store:
         "Pot a transaction it sent deployed (sauce_send, sauce_wallet_send), every Pot the " +
         "sauce command deployed on this machine, and every Pot sauce_pot_import recorded. " +
         "Returns `pots`, each with its chain, address, owner, salt and kind (private, " +
-        "private-fixed-router or shared), the Kitchen and the release it was minted under " +
+        "private-fixed-router or shared), the Kitchen and the release that minted it " +
         "(`release`: the compiler whose programs it runs and the engine's and Kitchen's " +
-        "versions; `engine`), and `deployment`, the transaction that deployed it. It reads no " +
-        "chain: sauce_pot says what a Pot holds now.",
+        "versions), `engine`, the engine's address recorded when the Pot was written (the text " +
+        "listing of `sauce pot list` prints the engine a cook names today), and `deployment`, " +
+        "the transaction that deployed it. It reads no chain: sauce_pot says what a Pot holds now.",
       input: {
         chain: chainRef.optional().describe("Only the Pots on this chain."),
         owner: OWNER.optional().describe("Only this owner's Pots."),

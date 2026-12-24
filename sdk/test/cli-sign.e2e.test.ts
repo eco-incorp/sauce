@@ -14,10 +14,17 @@ import { join } from "node:path";
 import { decodeFunctionData, getAddress, parseEventLogs, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
+import { v12EngineAddress } from "../src/deployments/index.js";
 import { potSalt, v12PredictPot } from "../src/deployments/pot.js";
-import { cookNonceUsed, v12PotAbi } from "../src/evm/engine.js";
+import {
+  cookNonceUsed,
+  signedCookTypedData,
+  v12PotAbi,
+  type SignedCookExecution,
+} from "../src/evm/engine.js";
 import {
   DEPLOYER,
+  DEPLOYER_KEY,
   deployPot,
   describeEvm,
   FEE,
@@ -32,6 +39,7 @@ import {
   startChain,
   type LocalChain,
 } from "./cli-anvil.js";
+import { hasLegacyArtifacts } from "./release-arm.js";
 
 const RECIPIENT = getAddress("0x6666666666666666666666666666666666666666");
 const OTHER = privateKeyToAccount(OTHER_KEY);
@@ -289,3 +297,111 @@ describeEvm("sauce sign, submitted by another account", () => {
     expect(await cookNonceUsed(base.publicClient, pot, 43n)).toBe(true);
   }, 120_000);
 });
+
+if (!hasLegacyArtifacts("evm", "1.5.0") && process.env.CI) {
+  throw new Error(
+    "the 1.5.0 release's artifacts (src/artifacts/legacy) are missing in CI. This suite must never " +
+      'skip here — see the "Sync engine artifacts" step in .github/workflows/ci.yml.',
+  );
+}
+const describeOnLegacy = hasLegacyArtifacts("evm", "1.5.0") ? describeEvm : describe.skip;
+
+/** The fields `sauce sign --json` prints that a signature over the typed data needs. */
+interface Printed {
+  readonly pot: Address;
+  readonly engine: Address;
+  readonly program: Hex;
+  readonly value: string;
+  readonly maxExecutionFee: string;
+  readonly nonce: string;
+  readonly deadline: string;
+  readonly submitter: Address;
+  readonly signature?: Hex;
+}
+
+/**
+ * A fixed-Router Pot of kitchen-evm 1.5.0, which the installed engine cooks: `sauce sign` must name
+ * that engine as the cook's, and so refuse without its code, as `sauce tx` does, and hold a signature
+ * over the typed data an earlier SDK printed (the 1.5.0 engine) to the engine this cook names now.
+ */
+describeOnLegacy(
+  "sauce sign on a kitchen-evm 1.5.0 fixed-Router Pot: the engine it names, and an earlier engine's signature",
+  () => {
+    let local: LocalChain;
+    let work: string;
+    let file: string;
+
+    /** The payment signed for the 1.5.0 fixed-Router Pot, with the chain read and extra flags. */
+    const signAs = (...extra: string[]) =>
+      sauce(
+        ...["sign", file, "--chain", "base", "--pot", local.legacy!.fixedPot!],
+        ...["--rpc-url", local.rpcUrl, "--max-fee", "99", "--nonce", "300"],
+        ...["--deadline", "2000000000", "--json", ...extra],
+        ...["--args", RECIPIENT, "1000000"],
+      );
+
+    beforeAll(async () => {
+      work = mkdtempSync(join(tmpdir(), "sauce-sign-legacy-"));
+      file = join(work, "pay.sauce.ts");
+      writeFileSync(file, SOURCE);
+      local = await startChain("base", { upgraded: true, from: "1.5.0" });
+    }, 180_000);
+
+    afterAll(async () => {
+      await local?.stop();
+      if (work !== undefined) rmSync(work, { recursive: true, force: true });
+    });
+
+    it("refuses a signature made over the typed data an earlier SDK printed, and names the engine this cook uses", async () => {
+      const printed = jsonOf(await signAs()) as unknown as Printed;
+      // The owner signed what an SDK that names the 1.5.0 engine printed for the same fields.
+      const execution: SignedCookExecution = {
+        chainId: local.chain.id,
+        pot: printed.pot,
+        engine: getAddress(local.legacy!.engine),
+        program: printed.program,
+        value: BigInt(printed.value),
+        maxExecutionFee: BigInt(printed.maxExecutionFee),
+        nonce: BigInt(printed.nonce),
+        deadline: BigInt(printed.deadline),
+        submitter: printed.submitter,
+      };
+      const signature = await DEPLOYER.signTypedData(signedCookTypedData(execution));
+
+      const refused = await signAs("--signature", signature);
+      const said = refused.stdout + refused.stderr;
+      expect(refused.code).toBe(1);
+      expect(said).toContain(`the signature given is not ${DEPLOYER.address}'s over this cook`);
+      expect(said).toContain(`the engine (this cook names ${getAddress(v12EngineAddress())})`);
+      expect(refused.stdout).not.toContain('"cook"');
+    }, 180_000);
+
+    it("refuses to sign, to build a cook from a signature, or to print typed data while the engine it names has no code, as tx does", async () => {
+      const engine = getAddress(v12EngineAddress());
+      // The signature the owner gave for these fields, made while the engine is there.
+      const made = jsonOf(await signAs("--private-key", DEPLOYER_KEY)) as unknown as Printed;
+      const code = await local.publicClient.getCode({ address: engine });
+      await local.testClient.setCode({ address: engine, bytecode: "0x" });
+      try {
+        const missing = `the released engine ${engine} is not deployed on base`;
+        const bySigner = await signAs("--private-key", DEPLOYER_KEY);
+        const byHand = await signAs("--signature", made.signature!);
+        const typedOnly = await signAs();
+        for (const run of [bySigner, byHand, typedOnly]) {
+          expect(run.code).not.toBe(0);
+          expect(run.stdout + run.stderr).toContain(missing);
+          expect(run.stdout).not.toContain('"cook"');
+          expect(run.stdout).not.toContain('"typedData"');
+        }
+        const tx = await sauce(
+          ...["tx", file, "--chain", "base", "--pot", local.legacy!.fixedPot!],
+          ...["--rpc-url", local.rpcUrl, "--args", RECIPIENT, "1000000"],
+        );
+        expect(tx.code).not.toBe(0);
+        expect(tx.stdout + tx.stderr).toContain(missing);
+      } finally {
+        await local.testClient.setCode({ address: engine, bytecode: code! });
+      }
+    }, 180_000);
+  },
+);

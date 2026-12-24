@@ -157,15 +157,20 @@ in that USDC.
 
 ### A Pot's Router after a rollout
 
-A Pot keeps the Router its Kitchen handed it when it was minted. A Pot minted before a Router
-rollout runs the old one, and a swap through a pool that calls back a name only the new Router
-answers (HyperSwap V3's `hyperswapV3SwapCallback`) cannot pay it; a Pot minted since starts on the
-new one. `potEngine(client, pot)` from `@eco-incorp/sauce/evm/engine` returns the engine a cook on
-a Pot must name: the installed engine for every Pot of the current Kitchen, whichever Router it was
-minted with, so a fixed-Router or Shared Pot minted on the 1.4.0 Router cooks on the installed engine
-too. Only a Pot placed before CREATE3 (kitchen-evm 1.3.0 and earlier) names its own release's
-engine. It needs only `readContract` of your client, for three reads of the Pot: its `kitchen`,
-`owner` and `userSalt`. It throws for an address no release this SDK knows derives.
+A Pot keeps the Router its Kitchen handed it when it was minted. A Pot minted before a Router rollout
+runs the old one, and a swap through a pool that calls back a name only the new Router answers
+(HyperSwap V3's `hyperswapV3SwapCallback`) cannot pay it; a Pot minted since starts on the new one.
+`potEngine(client, pot)` from `@eco-incorp/sauce/evm/engine` returns the engine a cook on a Pot must
+name: the installed engine for every Pot of the current Kitchen, whichever Router it was minted with,
+so a fixed-Router or Shared Pot minted on the 1.4.0 Router cooks on the installed engine too. Only a
+Pot placed before CREATE3 names its own release's engine: kitchen-evm 1.3.0's, which runs this SDK's
+programs, or, for a Pot of kitchen-evm 1.0.0 to 1.2.0, that release's own. This function names either
+one. The `sauce` command and the MCP server refuse a cook on the older ones once they know the Pot's
+release (from a chain or the Pot store), since their engines do not run this SDK's programs. This
+function needs only `readContract` of your client, for three reads of the Pot: its `kitchen`, `owner`
+and `userSalt`. It throws for an address no release this SDK knows derives. Neither the choice of a
+cook's engine nor engine 1.5.2 checks which Router a fixed-Router or Shared Pot has: whoever relies on
+one reads `router()` on the Pot.
 
 After a Router rollout, `potRouterUpdate(client, pot)` from `@eco-incorp/sauce/evm/engine` reads the
 Pot's Router and the Kitchen's through your client. It returns the `setRouter` call for the Pot's
