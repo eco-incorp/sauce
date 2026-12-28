@@ -158,7 +158,7 @@ describeSvm("hylo emitQuote, executed on the engine", () => {
     }
   });
 
-  it("quotes the redeem at zero while the live vault holds one base unit below its floor", async () => {
+  it("quotes the redeem at zero while the live vault holds one base unit, under its floor", async () => {
     const state = scenario(1n);
     const cfg = await configOf("bToA");
     expect(await executed(cfg, 1_000_000n)).toBe(0n);

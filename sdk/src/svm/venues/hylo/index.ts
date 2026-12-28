@@ -645,7 +645,7 @@ function emitQuote(cfg: PoolConfig, i: number, amountIn: bigint): string {
 }
 
 /**
- * The LIVE reads every rung/final quote shares, read ONCE per trade (matching
+ * The LIVE reads each direction's quote needs, read ONCE per trade (matching
  * every other family's emitSetup/arithmetic split — see perena.ts's
  * `readLines` for the identical convention). `p` namespaces the LOCAL
  * VARIABLES only (call-site-scoped, so multiple `emitQuote` sites never
@@ -664,7 +664,6 @@ function readLines(c: HyloPoolConfig, p: string): string[] {
   const pyth = "acc1";
   const mint = "acc3";
   const lines = [
-    `  const ${p}fee = svm.sload(${pair}, ${OFF_SWAP_FEE_BITS}, 8).toLe();`,
     `  const ${p}price = svm.sload(${pyth}, ${OFF_PYTH_PRICE}, 8).toLe();`,
     `  const ${p}conf = svm.sload(${pyth}, ${OFF_PYTH_CONF}, 8).toLe();`,
     `  const ${p}parBits = svm.sload(${pair}, ${OFF_PAR_TOLERANCE_BITS}, 8).toLe();`,
@@ -672,9 +671,15 @@ function readLines(c: HyloPoolConfig, p: string): string[] {
     `  const ${p}confTol = svm.sload(${pair}, ${OFF_ORACLE_CONF_TOLERANCE_BITS}, 8).toLe();`,
     `  const ${p}confTolExp = svm.sload(${pair}, ${OFF_CONF_TOLERANCE_EXP}, 1).toLe();`,
     `  const ${p}mintSupply = svm.sload(${mint}, ${MINT_SUPPLY_OFFSET}, 8).toLe();`,
-    `  const ${p}feeExp = svm.sload(${pair}, ${OFF_SWAP_FEE_EXP}, 1).toLe();`,
     `  const ${p}vsupply = svm.sload(${pair}, ${OFF_VIRTUAL_STABLECOIN_SUPPLY_BITS}, 8).toLe();`,
   ];
+  if (c.direction === "aToB") {
+    // Only the mint charges the mint fee, so only the mint reads its rate and exponent.
+    lines.push(
+      `  const ${p}fee = svm.sload(${pair}, ${OFF_SWAP_FEE_BITS}, 8).toLe();`,
+      `  const ${p}feeExp = svm.sload(${pair}, ${OFF_SWAP_FEE_EXP}, 1).toLe();`,
+    );
+  }
   if (c.direction === "bToA") {
     const vault = "acc2";
     const feeVault = "acc4";

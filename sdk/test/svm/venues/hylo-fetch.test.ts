@@ -136,7 +136,7 @@ describe("hylo redeem against the live pair (slot 486821645)", () => {
     expect(live.feeBits).toBe(0n);
   });
 
-  it("refuses every redeem on the live state, whose vault holds one base unit below the floor", async () => {
+  it("refuses every redeem on the live state, whose vault holds one base unit, under the floor", async () => {
     expect(hyloRedeemCapacity(liveStateFrom(base), (await redeemCfg()).priceScale)).toBe(0n);
   });
 

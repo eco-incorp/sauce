@@ -2715,10 +2715,10 @@ describeSvm("@sauce/router's exact-input venues, on the venues' own programs and
       dirs: ["hylo"],
       clock: 1_798_423_117n,
       atSlot: 486_821_645n,
-      // The pair's virtual supply is one unit and the vault holds one base unit below its reserve floor
-      // on the live state, so the redeem is refused as it stands. Both are set as hylo-elf.e2e.test.ts
-      // sets them: the vault to 400,000 USDC (100,000 above the floor) and the supply lifted. The fee,
-      // the par band and the program are as captured.
+      // On the live state the pair's virtual supply and the vault each hold one base unit, against a
+      // reserve floor of 300,000 USDC, so the redeem is refused as it stands. Both are raised, as
+      // hylo-elf.e2e.test.ts raises them: the vault to 400,000 USDC (100,000 above the floor) and the
+      // virtual supply to 10^15 base units. The fee, the par band and the program are as captured.
       fabricate: (harness) => {
         const vault = "5ykRvDpEXwKEdoE6yfZ45zeuZ62CcRQRUoZoye4tTJd7" as Address;
         const pair = "CMNPACEDebyvNJDgBxRc5fbScF8kmx52ZPBY4Cu4wuwS" as Address;
