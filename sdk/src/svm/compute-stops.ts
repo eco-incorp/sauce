@@ -944,15 +944,20 @@ export async function svmProgramStops(
     return at === undefined ? undefined : accounts[at];
   };
   // Each swap that runs, with how many times: once outside a loop, never in a loop that never does.
-  // A Crema swap in a loop whose count is not written out counts as one skip: the router only ever
-  // skips it, so it takes no units from the venues' swaps beyond that skip each run, and a cook that
-  // runs out of units all the same is measured and tightened as any other.
+  // A loop over a Crema pool, given by key or by address, whose count is not written out counts as
+  // one skip: the router only ever skips it, so it takes no units from the venues' swaps beyond that
+  // skip each run, and a cook that runs out of units all the same is measured and tightened as any
+  // other.
   const runsOf = (derive: string): number | null => {
     if (program.stoppableRuns === undefined || !Object.hasOwn(program.stoppableRuns, derive))
       return 1;
     const runs = program.stoppableRuns[derive]!;
     const [, pool, token] = derive.split(":") as [string, string, string];
-    return runs === null && part(pool, token, "program") === CREMA_PROGRAM_ID ? 1 : runs;
+    // A key names its venue, pool or none (an empty slot names the System program); an address is
+    // Crema's by its owner.
+    const crema =
+      pool.startsWith("Crema.CLMM(") || part(pool, token, "program") === CREMA_PROGRAM_ID;
+    return runs === null && crema ? 1 : runs;
   };
   const values = (program.stoppable ?? [])
     .map((derive) => ({ name: derive, derive, runs: runsOf(derive) }))

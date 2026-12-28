@@ -561,6 +561,25 @@ describe("compute allocation", () => {
     expect(orcaLoop.stops).toEqual([]);
   });
 
+  // A key with no Crema pool gives a slot naming the System program, not Crema's, and its swap
+  // returns 0 all the same: a loop of it is one skip too.
+  it("budgets the pools beside a Crema loop whose key finds no pool as beside the swap alone", async () => {
+    const none = cremaSwap.replace("WSOL, 50)", "WSOL, 2)");
+    // At 1.3 times its price Orca's walk crosses more ticks than a cook pays for, so it is held.
+    const limits = { raydiumLimit, orcaLimit: (allIn(orca, false) * 13000n) / 10000n };
+    const stopsOf = async (crema: string) =>
+      (await programStops(crema + repeats(orcaSwap, 1), undefined, true, limits))!;
+    const once = await stopsOf(repeats(none, 1));
+    const looped = await stopsOf(loop(none, "count"));
+    expect(once.stops.map((stop) => stop.venue)).toEqual(["Orca Whirlpools"]);
+    expect(once.stops[0]!.stopTick).toBeDefined();
+    expect(looped.unbounded).toBeUndefined();
+    expect([looped.fixed.units, looped.budget]).toEqual([once.fixed.units, once.budget]);
+    expect(looped.stops.map((stop) => [stop.venue, stop.stop, stop.share])).toEqual(
+      once.stops.map((stop) => [stop.venue, stop.stop, stop.share]),
+    );
+  });
+
   it("admits the affordable subset of two Raydium and two Orca swaps", () => {
     const narrow = { ...orcaPool, priceLimit: (allIn(orca, false) * 10005n) / 10000n };
     const all = sites([raydiumPool, raydiumPool, narrow, narrow]);

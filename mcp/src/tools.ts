@@ -1080,8 +1080,9 @@ const notesSchema = z.array(z.string()).optional();
  * share of the cook's compute units (`computeStops`), the units the venues were given between them
  * (`computeBudget`), and, where the cook ran out with the stops worked out three times, why
  * (`computeRefused`). A swap in a loop whose count is not written out, or is more runs than the cook
- * pays for, leaves no stop worked out, and `noComputeStops` says why (a Crema swap's uncounted loop
- * only skips, and leaves the others worked out). A Crema pool's stop says `why` it is skipped.
+ * pays for, leaves no stop worked out, and `noComputeStops` says why (an uncounted loop over a Crema
+ * pool, given by key or by address, only skips, and leaves the others worked out). A Crema pool's
+ * stop says `why` it is skipped.
  */
 const COMPUTE_STOPS = {
   computeStops: z

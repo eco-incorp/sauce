@@ -182,8 +182,9 @@ for each run, and its walk once: every run walks the same way to the same limit,
 the last one left the price. Where the count is a value or a negative number, or is more runs than
 one cook pays for (so the program must leave the loop sooner, at a `break`), how many units the
 swap leaves the others is known only as the cook runs, so no pool is held: every swap is the plain
-one, and the command says so (`noComputeStops`). A Crema swap's loop whose count is not written out
-is the exception: it only ever skips, so the other pools are held as usual.
+one, and the command says so (`noComputeStops`). A loop over a Crema pool, given by key or by
+address, is the exception where its count is not written out: its swap only ever skips, so the other
+pools are held as usual.
 
 A held or skipped pool's swap is compiled to its Stopped form, its `stop` a tighter `priceLimit`
 the command finds with the router's own arithmetic, and the start bound three tick-spacing
