@@ -123,8 +123,6 @@ export const Unichain = composedChainGlobal("Unichain") as Composed<"Unichain"> 
 export const Monad = composedChainGlobal("Monad") as Composed<"Monad"> & Tokens<"USDC" | "USDT0" | "WMON">;
 /** The chain accessor for Sonic (chain id 146). */
 export const Sonic = composedChainGlobal("Sonic") as Composed<"Sonic">;
-/** The chain accessor for Ronin (chain id 2020). */
-export const Ronin = composedChainGlobal("Ronin") as Composed<"Ronin">;
 /** The chain accessor for Plasma (chain id 9745). */
 export const Plasma = composedChainGlobal("Plasma") as Composed<"Plasma"> & Tokens<"USDT0">;
 /** The chain accessor for Ink (chain id 57073). */

@@ -226,8 +226,8 @@ describe("THE DECISIVE STEP (b): registry default -- a bare USDC.transfer with N
     // The point is that the rewrite declines and the compile FAILS CLOSED rather than emitting a
     // program with an unbound symbol -- and says which name the chain does not have, at the use.
     expect(() =>
-      compileSauceRoute("ronin", `USDC.transfer(${TO}, 5n);`, { pot: POT, engine: ENGINE }),
-    ).toThrow(/`USDC` is not a token on ronin\.[\s\S]*--> main\.js:1:1/);
+      compileSauceRoute("kava", `USDC.transfer(${TO}, 5n);`, { pot: POT, engine: ENGINE }),
+    ).toThrow(/`USDC` is not a token on kava\.[\s\S]*--> main\.js:1:1/);
   });
 });
 
@@ -439,11 +439,11 @@ describe("balance sugar: rewriteTokenMembers with the Map form", () => {
     });
 
     it("x.USDC on a chain with no USDC row", () => {
-      const ronin = requireChain("ronin");
-      const roninTokens = resolveTokenMap(ronin);
-      expect(roninTokens.size).toBe(0);
+      const kava = requireChain("kava");
+      const kavaTokens = resolveTokenMap(kava);
+      expect(kavaTokens.size).toBe(0);
       const source = `function main() { let x = 1n; return x.USDC; }`;
-      const { rewrote } = rewriteTokenMembers(source, roninTokens);
+      const { rewrote } = rewriteTokenMembers(source, kavaTokens);
       expect(rewrote).toBe(false);
     });
 

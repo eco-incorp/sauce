@@ -314,7 +314,6 @@ const NATIVE_SYMBOLS: Readonly<Record<string, string>> = {
   unichain: "ETH",
   monad: "MON",
   sonic: "S",
-  ronin: "RON",
   plasma: "XPL",
   ink: "ETH",
   solana: "SOL",

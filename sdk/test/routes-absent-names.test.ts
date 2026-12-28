@@ -1345,7 +1345,7 @@ describe("a name the caller binds, by an ambient module or a contract, is the ca
 
   it.each([
     ["base", `export const USDT = ${A};`, "return USDT;", `return ${A};`],
-    ["ronin", "export const USDT = 5;", "return USDT;", "return 5;"],
+    ["kava", "export const USDT = 5;", "return USDT;", "return 5;"],
     ["base", "export const Lido = 1;", "return Lido;", "return 1;"],
     [
       "base",
@@ -1365,17 +1365,17 @@ describe("a name the caller binds, by an ambient module or a contract, is the ca
   });
 
   it("a `pot` the caller's module exports is its value where the program imports it, and refused read free", () => {
-    // Ronin has no WETH, so a read of the Pot's would be refused there: the import makes `pot` the
+    // Kava has no WETH, so a read of the Pot's would be refused there: the import makes `pot` the
     // module's, whatever the registry has. With no import it would stand in for the Pot unseen.
     const options = served("export const pot = { WETH: 1 };");
     expect(
       hex(
-        "ronin",
+        "kava",
         'import { pot } from "./caller.js";\nfunction main() {\nreturn pot.WETH;\n}',
         options,
       ),
-    ).toBe(build("ronin", "return 1;"));
-    expect(refusal("ronin", "function main() {\nreturn pot.WETH;\n}", options)).toBe(
+    ).toBe(build("kava", "return 1;"));
+    expect(refusal("kava", "function main() {\nreturn pot.WETH;\n}", options)).toBe(
       ambientPotRefusal(2, 8).message,
     );
   });

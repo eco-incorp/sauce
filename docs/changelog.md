@@ -118,6 +118,18 @@ Up to 0.99.6, a program compiled through the SDK could not carry type annotation
 The examples for those releases that use annotations compile with the compiler the release ships,
 which the SDK exports as `@eco-incorp/sauce/compiler`.
 
+## Unreleased
+
+Same compiler and engines as 1.3.1.
+
+### SauceScript
+
+- **Removed** (EVM): Ronin (chain id 2020), shut down on 2026-12-21, and with it the `Ronin`
+  chain name. A program can no longer be compiled for it.
+
+**Also breaking:** the package root no longer exports `Ronin`, and the `sauce` command and the MCP
+server no longer accept `ronin` or `2020` as a chain.
+
 ## SDK 1.3.1 — 2026-12-28
 
 Compiler 2.6.5, v12-evm 1.5.2, kitchen-evm 1.5.2, v12-svm 1.4.1 and kitchen-svm 1.1.0. Same compiler

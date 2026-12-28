@@ -118,7 +118,6 @@ export const CANONICAL_CHAINS = [
   { id: 130, slug: "unichain", name: "Unichain", kind: "evm", aliases: [] },
   { id: 143, slug: "monad", name: "Monad", kind: "evm", aliases: [] },
   { id: 146, slug: "sonic", name: "Sonic", kind: "evm", aliases: [] },
-  { id: 2020, slug: "ronin", name: "Ronin", kind: "evm", aliases: [] },
   { id: 9745, slug: "plasma", name: "Plasma", kind: "evm", aliases: [] },
   { id: 57073, slug: "ink", name: "Ink", kind: "evm", aliases: [] },
 

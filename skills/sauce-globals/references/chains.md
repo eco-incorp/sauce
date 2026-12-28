@@ -28,7 +28,6 @@ preview chain.
 - `Core`: `core`, 1116, EVM, preview
 - `Moonbeam`: `moonbeam`, 1284, EVM, preview
 - `Sei`: `sei`, 1329, EVM, preview
-- `Ronin`: `ronin`, 2020, EVM, preview
 - `Kava`: `kava`, 2222, EVM, preview
 - `Mantle`: `mantle`, 5000, EVM, preview
 - `Arc`: `arc`, 5042, EVM, supported

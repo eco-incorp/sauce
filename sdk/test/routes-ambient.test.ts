@@ -31,15 +31,15 @@ describe("chainDefines", () => {
   });
 
   it("a chain with no address for a contract omits that key entirely rather than emitting 0n", () => {
-    // Ronin (2020) has a v12 deploy-record entry but no descriptor coverage for most protocols.
-    const defines = chainDefines(requireChain("ronin"));
+    // Kava (2222) has no descriptor coverage for most protocols.
+    const defines = chainDefines(requireChain("kava"));
     expect(defines.UniswapV4_UniversalRouter).toBeUndefined();
     expect("UniswapV4_UniversalRouter" in defines).toBe(false);
   });
 
   it("negative control: a chain the token registry does not cover defines no token symbol unless the caller supplies one", () => {
-    // Ronin has no token-registry rows (see token-registry.ts's coverage note).
-    const defines = chainDefines(requireChain("ronin"));
+    // Kava has no token-registry rows (see token-registry.ts's coverage note).
+    const defines = chainDefines(requireChain("kava"));
     expect(defines.USDC).toBeUndefined();
   });
 

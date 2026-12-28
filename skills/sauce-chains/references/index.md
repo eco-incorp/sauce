@@ -37,7 +37,6 @@ preview chain's file links its own.
 | [Core](core.md) | `core` | 1116 | EVM | preview | — | 0 | 0 |
 | [Moonbeam](moonbeam.md) | `moonbeam` | 1284 | EVM | preview | — | 0 | 0 |
 | [Sei](sei.md) | `sei` | 1329 | EVM | preview | — | 1 | 1 |
-| [Ronin](ronin.md) | `ronin` | 2020 | EVM | preview | — | 0 | 0 |
 | [Kava](kava.md) | `kava` | 2222 | EVM | preview | — | 0 | 0 |
 | [Mantle](mantle.md) | `mantle` | 5000 | EVM | preview | — | 1 | 0 |
 | [Arc](arc.md) | `arc` | 5042 | EVM | supported | 26 | 4 | 23 |
