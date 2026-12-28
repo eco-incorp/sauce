@@ -42,8 +42,6 @@ describe("the refusal of a pinned program mainnet no longer holds", () => {
 
   it("names no pin's slot when the pin records none", () => {
     const pin: ProgramPin = { programId: "Unslotted1111", sha256: "f".repeat(64) };
-    expect(upgradedRefusal(pin, ACTUAL, DEPLOYED)).toContain(
-      `deployed again at slot ${DEPLOYED})`,
-    );
+    expect(upgradedRefusal(pin, ACTUAL, DEPLOYED)).toContain(`deployed again at slot ${DEPLOYED})`);
   });
 });
