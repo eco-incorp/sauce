@@ -4,8 +4,8 @@ export interface ProgramPin {
   readonly sha256: string;
   /** A venue manifest's pin: the slot the program was dumped at. */
   readonly lastDeploySlot?: string;
-  /** An exact-in manifest's pin: the slot the program was last deployed at. */
-  readonly redeploySlot?: string;
+  /** An exact-in manifest's pin: the slot the program was last deployed at, as a JSON number. */
+  readonly redeploySlot?: number;
 }
 
 /**

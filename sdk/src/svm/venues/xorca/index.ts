@@ -115,6 +115,7 @@
 import { address } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 
 const SLUG = "xorca";
@@ -171,7 +172,7 @@ export async function fetchXorcaConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<XorcaPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, SLUG, pool, XORCA_PROGRAM_ID));
   if (pool !== XORCA_STATE_PDA) {
     throw new Error(`${SLUG}: pool ${pool} is not the xORCA state singleton ${XORCA_STATE_PDA}`);
   }

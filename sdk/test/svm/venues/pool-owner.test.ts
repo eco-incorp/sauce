@@ -4,7 +4,7 @@
  * tests hold every exported adapter to that, and the recorded mainnet pools to the same refusal:
  * an account another program owns is refused by fetchPoolConfig before a byte of it is decoded.
  */
-import { readdirSync, readFileSync } from "fs";
+import { existsSync, readdirSync, readFileSync } from "fs";
 import { resolve } from "path";
 import { address, getAddressDecoder } from "@solana/kit";
 import type { Address } from "@solana/kit";
@@ -24,8 +24,19 @@ import {
   fetchOneIntroSwapPoolConfig,
   ONE_INTRO_SWAP_PROGRAM_ID,
 } from "../../../src/svm/venues/one-intro-swap/index.js";
+import { ALPHAQ_PROGRAM_ID, fetchAlphaqPoolConfig } from "../../../src/svm/venues/alphaq/index.js";
+import {
+  fetchHumidifiConfig,
+  HUMIDIFI_PROGRAM_ID,
+} from "../../../src/svm/venues/humidifi/index.js";
+import {
+  fetchXorcaConfig,
+  XORCA_PROGRAM_ID,
+  XORCA_STATE_PDA,
+} from "../../../src/svm/venues/xorca/index.js";
 
 const FIXTURES = resolve(process.cwd(), "test/svm/fixtures");
+const VENUES_DIR = resolve(process.cwd(), "src/svm/venues");
 
 /** The System Program: a program that owns no venue's pool. */
 const UNRELATED = address("11111111111111111111111111111111");
@@ -342,12 +353,15 @@ function recordedAccount(dir: string, pool: string): { owner: Address; data: Uin
 
 /**
  * Exported readers that no adapter object wraps: each takes the pool and checks its owner the same
- * way, so each is held to the same refusal as an adapter, from the reader itself.
+ * way, so each is held to the same refusal as an adapter, from the reader itself. `pool` is the
+ * account the reader is given when it is not CALLER_POOL: a reader that looks the pool up in a
+ * registry first needs a pool the registry holds, so that the owner check is what refuses it.
  */
 const UNWRAPPED_READERS: Array<{
   slug: string;
   programId: Address;
   read: (load: OwnedAccountLoader, pool: Address) => Promise<unknown>;
+  pool?: Address;
 }> = [
   { slug: "voltr", programId: VOLTR_PROGRAM_ID, read: fetchVoltrConfig },
   { slug: "solfi-v1", programId: SOLFI_V1_PROGRAM_ID, read: fetchSolfiV1Config },
@@ -362,18 +376,72 @@ const UNWRAPPED_READERS: Array<{
     programId: ONE_INTRO_SWAP_PROGRAM_ID,
     read: fetchOneIntroSwapPoolConfig,
   },
+  { slug: "alphaq", programId: ALPHAQ_PROGRAM_ID, read: fetchAlphaqPoolConfig },
+  {
+    slug: "humidifi",
+    programId: HUMIDIFI_PROGRAM_ID,
+    read: fetchHumidifiConfig,
+    // The first pool of HUMIDIFI_POOL_REGISTRY: the registry lookup passes, so the owner is checked.
+    pool: address("8sKQHfjNhvmAw94PhfvfMcytmqW6jmxvwieYyzXCCPu"),
+  },
+  // A singleton: its pool must be XORCA_STATE_PDA, which the reader accepts before it reads it.
+  { slug: "xorca", programId: XORCA_PROGRAM_ID, read: fetchXorcaConfig, pool: XORCA_STATE_PDA },
 ];
 
 describe("exported readers without an adapter refuse a pool their program does not own", () => {
-  for (const { slug, programId, read } of UNWRAPPED_READERS) {
+  for (const { slug, programId, read, pool } of UNWRAPPED_READERS) {
     it(`${slug}: a pool another program owns is refused before it is decoded`, async () => {
+      const at = pool ?? CALLER_POOL;
       const load: OwnedAccountLoader = async (addr) =>
-        addr === CALLER_POOL ? { data: new Uint8Array(4096), owner: UNRELATED } : null;
-      await expect(read(load, CALLER_POOL)).rejects.toThrow(
-        ownerRefusal(slug, CALLER_POOL, UNRELATED, programId),
-      );
+        addr === at ? { data: new Uint8Array(4096), owner: UNRELATED } : null;
+      await expect(read(load, at)).rejects.toThrow(ownerRefusal(slug, at, UNRELATED, programId));
     });
   }
+});
+
+/**
+ * Venue directories that export neither an adapter nor a reader of the pool, each with why no owner
+ * check guards it there. A directory listed here that an adapter or a reader now covers fails.
+ */
+const NO_POOL_READER: Record<string, string> = {};
+
+/**
+ * Every venue directory (one with an index.ts) is held to the owner check: its index exports an
+ * adapter the suite above holds, or a reader in UNWRAPPED_READERS, or it is named in NO_POOL_READER.
+ * Found from the directories, so a new one fails until it is covered or named.
+ */
+const VENUE_DIRECTORIES = readdirSync(VENUES_DIR, { withFileTypes: true })
+  .filter((entry) => entry.isDirectory() && existsSync(resolve(VENUES_DIR, entry.name, "index.ts")))
+  .map((entry) => entry.name)
+  .sort();
+
+describe("every venue directory is held to the owner check or named as reading no pool", () => {
+  const modules = new Map<string, Record<string, unknown>>();
+  const adapters = new Set<unknown>(exportedAdapters);
+  const readers = new Set<unknown>(UNWRAPPED_READERS.map((one) => one.read));
+
+  // Dynamic on purpose: the directories are found at run time, so a new venue is checked without an
+  // import line of its own, which a static list would need and which would then be the thing held.
+  beforeAll(async () => {
+    for (const directory of VENUE_DIRECTORIES) {
+      modules.set(directory, await import(`../../../src/svm/venues/${directory}/index.js`));
+    }
+  });
+
+  for (const directory of VENUE_DIRECTORIES) {
+    it(`${directory}: its index exports an adapter or a reader the owner check covers`, () => {
+      const mod = modules.get(directory);
+      if (mod === undefined) throw new Error(`${directory} was not imported`);
+      const covered = Object.values(mod).some((value) => adapters.has(value) || readers.has(value));
+      // A named directory must be uncovered: one an adapter or reader now covers is a stale entry.
+      if (NO_POOL_READER[directory] === undefined) expect(covered).toBe(true);
+      else expect(covered).toBe(false);
+    });
+  }
+
+  it("names no directory that is not one of the venues", () => {
+    for (const name of Object.keys(NO_POOL_READER)) expect(VENUE_DIRECTORIES).toContain(name);
+  });
 });
 
 /** The adapter the venues index exports under `slug`. */
