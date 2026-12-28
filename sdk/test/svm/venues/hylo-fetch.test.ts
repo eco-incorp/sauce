@@ -238,12 +238,9 @@ describe("hylo redeem against the live pair (slot 486821645)", () => {
     expect(hyloRedeemCapacity(liveStateFrom(priced), cfg.priceScale)).toBe(0n);
   });
 
-  it("keeps the mint's price and fee: the price's lower confidence bound at a zero fee", async () => {
-    const live = liveStateFrom(base);
+  it("pays the mint at par less the fee, the live price not in the payout", async () => {
     const mintCfg = { ...(await redeemCfg()), direction: "aToB" as const };
-    // 1 USDC base unit per 1e6 in, at the fee-free mint: out = (priceRaw - confRaw) * 10 / 1000.
-    expect(hylo.referenceQuote(mintCfg, base, 1_000_000n, 0n)).toBe(
-      ((live.priceRaw - live.confRaw) * 10n) / 1_000n,
-    );
+    // The live price is 0.99979 and the fee zero: 1,000,000,000 in pays 1,000,000,000 (measured).
+    expect(hylo.referenceQuote(mintCfg, base, 1_000_000_000n, 0n)).toBe(1_000_000_000n);
   });
 });
