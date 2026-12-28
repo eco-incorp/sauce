@@ -30,6 +30,7 @@
  */
 import type { Address } from "@solana/kit";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig, AccountBytesMap } from "../types.js";
 import {
   ata,
@@ -125,7 +126,7 @@ export const scaleAmm = {
   programId: SCALE_AMM_PROGRAM_ID,
 
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<ScaleAmmPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "scale-amm", pool, SCALE_AMM_PROGRAM_ID));
     const data = await loadRequired(load, pool, "pool");
     if (data.length !== POOL_SIZE) {
       throw new Error(`${SLUG} pool ${pool} data is ${data.length} bytes, expected ${POOL_SIZE}`);

@@ -122,6 +122,7 @@ import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -182,7 +183,7 @@ export const boopFun = {
   kind: "constant-product" as const,
   programId: BOOP_FUN_PROGRAM_ID,
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<BoopFunPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "boop-fun", pool, BOOP_FUN_PROGRAM_ID));
     const bcData = await loadAccount(load, pool, "bonding curve");
     if (!hasDiscriminator(bcData, BONDING_CURVE_DISCRIMINATOR)) {
       throw new Error(`boop-fun pool ${pool} discriminator mismatch (not a BondingCurve account)`);

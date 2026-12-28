@@ -22,6 +22,7 @@ import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { memoizedCreateProgramAddress } from "../pda-memo.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   AccountBytesMap,
   OwnedAccountLoader,
@@ -169,7 +170,9 @@ export const saberStableswap: SvmVenueAdapter = {
   programId: SABER_STABLESWAP_PROGRAM_ID,
 
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<SaberPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(
+      poolOwnedBy(owned, "saber-stableswap", pool, SABER_STABLESWAP_PROGRAM_ID),
+    );
     const data = await load(pool);
     if (data === null) throw new Error(`saber-stableswap pool account ${pool} not found`);
     if (data.length !== SWAP_INFO_LEN) {

@@ -110,6 +110,7 @@ import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 
@@ -161,7 +162,7 @@ export async function fetchOmnipairPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<OmnipairPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "omnipair", pool, OMNIPAIR_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG}: pair account ${pool} not found`);
   if (data.length !== PAIR_ACCOUNT_SIZE) {

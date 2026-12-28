@@ -9,8 +9,11 @@ import { address, getAddressCodec } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import type { OwnedAccountLoader } from "../../../src/svm/index.js";
 import { TOKEN_2022_PROGRAM_ID } from "../../../src/svm/token-program.js";
-import { fetchHeliumTreasuryPoolConfig } from "../../../src/svm/venues/helium-treasury/index.js";
-import { ownedByShape } from "../fixtures.js";
+import {
+  fetchHeliumTreasuryPoolConfig,
+  HELIUM_TREASURY_PROGRAM_ID,
+} from "../../../src/svm/venues/helium-treasury/index.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 import { makeT22Mint, makeLegacyMint } from "../fixtures/token-2022/synth.js";
 
 const POOL = address("CcWf5D6BhUTv2tD4ebFFcmCdTUgBWMc8CqqoJvFHGGXi");
@@ -52,7 +55,11 @@ function buildTreasuryTokenAccount(): Uint8Array {
 }
 
 function loaderFrom(map: Record<string, Uint8Array>): OwnedAccountLoader {
-  return ownedByShape(async (addr: Address) => map[addr] ?? null);
+  return ownedPool(
+    ownedByShape(async (addr: Address) => map[addr] ?? null),
+    POOL,
+    HELIUM_TREASURY_PROGRAM_ID,
+  );
 }
 
 describe("helium-treasury Token-2022 self-drop", () => {

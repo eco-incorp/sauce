@@ -83,6 +83,7 @@ import { readUintLE } from "../math.js";
 import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig } from "../types.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 
@@ -301,7 +302,7 @@ export async function fetchStabbleClmmConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<StabbleClmmPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "stabble-clmm", pool, STABBLE_CLMM_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG}: pool account ${pool} not found`);
   if (data.length !== POOL_ACCOUNT_SIZE) {

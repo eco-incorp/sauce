@@ -90,6 +90,7 @@ import { address, getAddressDecoder } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig } from "../types.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 
@@ -300,7 +301,7 @@ async function fetchHeavenPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<HeavenPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "heaven", pool, HEAVEN_PROGRAM_ID));
   const data = await loadRequired(load, pool, "pool");
   if (data.length !== POOL_SIZE)
     throw new Error(`heaven pool ${pool} is ${data.length} bytes, expected ${POOL_SIZE}`);

@@ -24,6 +24,7 @@ import { ceilDiv, readUintLE } from "../math.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   AccountBytesMap,
   AccountLoader,
@@ -141,7 +142,7 @@ export const raydiumAmmV4: SvmVenueAdapter = {
   programId: PROGRAM_ID,
 
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<RaydiumAmmV4PoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "raydium-amm-v4", pool, PROGRAM_ID));
     const data = await load(pool);
     if (data === null) throw new Error(`${SLUG} pool account ${pool} not found`);
     if (data.length !== AMM_INFO_SIZE) {

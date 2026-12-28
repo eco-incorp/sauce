@@ -118,6 +118,7 @@ import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -235,7 +236,7 @@ export const moonit = {
   slug: SLUG,
   programId: MOONIT_PROGRAM_ID,
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<MoonitPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "moonit", pool, MOONIT_PROGRAM_ID));
     const curveData = await loadAccount(load, pool, "curve account");
     if (!hasDiscriminator(curveData, CURVE_DISCRIMINATOR)) {
       throw new Error(`moonit pool ${pool} discriminator mismatch (not a CurveAccount)`);

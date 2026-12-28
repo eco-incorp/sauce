@@ -112,7 +112,10 @@ const venues = await import(join(SDK, "dist", "svm", "venues", "index.js")).catc
 );
 const slots = await import(join(SDK, "dist", "svm", "pool-slot.js"));
 
-/** The venues' programs, by the slug the SDK's venue modules use. */
+/**
+ * The venues' programs, by the slug the SDK's venue modules use. Crema's is not dumped: it takes
+ * withdrawals only, so no suite swaps there; its pools stay, for their slots.
+ */
 const PROGRAMS = {
   "raydium-clmm": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
   "pancakeswap-clmm": "HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq",
@@ -121,7 +124,6 @@ const PROGRAMS = {
   "orca-whirlpool": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
   cropper: "H8W3ctz92svYg6mkn1UtGfu2aQr2fnUFHM1RhScEtQDt",
   defituna: "fUSioN9YKKSa3CUC2YUc4tPkHJ5Y6XW1yz8y6F7qWz9",
-  crema: "CLMM9tUoggJu2wagPkkqs9eFG4BWhVBZWkP1qv3Sp7tR",
   phoenix: "PhoeNiXZ8ByJGLkxNfZRnkUfjvmuYqLR89jjFHGqdXY",
   invariant: "HyaB3W9q6XdA5xwpU4XnSZV94htfmbmqJXZcEbRaJutt",
   manifest: "MNFSTqtC93rEfYHB6hF82sKdZpUDFWkViLByLd1k1Ms",

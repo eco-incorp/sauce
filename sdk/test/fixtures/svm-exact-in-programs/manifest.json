@@ -71,14 +71,14 @@
       "name": "meteora-damm-v2",
       "programId": "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
       "file": "meteora-damm-v2.so.gz",
-      "sha256": "967ff9fb161eec2e62f66d2c899100739fb747c445f697b8625c86b31b9a2022"
+      "sha256": "d4fc8fcaab6d71d1515be7350324d5b767ccc3a68d16fd272809503b79e3c72f"
     },
     {
       "name": "meteora-damm-v1",
       "programId": "Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB",
       "file": "meteora-damm-v1.so.gz",
-      "sha256": "524353534312b332e486537f3c420b738cf09241e2f65b3eea7969ea28b8732a",
-      "redeploySlot": 468782174
+      "sha256": "14f791cb90dfe1d1328fe645a8f0c2edd38abb70d2570635eadf1f0d0fc80ac0",
+      "redeploySlot": 485053726
     },
     {
       "name": "meteora-vault",
@@ -134,7 +134,7 @@
       "name": "mercurial",
       "programId": "MERLuDFBMmsHnsBPZw2sDQZHvXFMwp8EdjudcU2HKky",
       "file": "mercurial.so.gz",
-      "sha256": "c2f985f87621e69d329fb3c1e60c5bfe5cdb87c361dbd88097f213aef76790ae"
+      "sha256": "d1389975ff9a4fd22e9fb4ff783e6c63df019bad51859411ff56e5d26996cb17"
     },
     {
       "name": "pumpswap",
@@ -177,13 +177,13 @@
       "name": "perena",
       "programId": "NUMERUNsFCP3kuNmWZuXtm1AaQCPj9uw6Guv2Ekoi5P",
       "file": "perena.so.gz",
-      "sha256": "f45357b0b8273edacf1ca3f497edf7c7a008fc3896de4f477d6a9bf9e31f5e04"
+      "sha256": "ccdc8e3a922f565330c5e5f3e2f5bd36646e41acc18dfae8dd5cc7c1f7584a07"
     },
     {
       "name": "meteora-dlmm",
       "programId": "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo",
       "file": "meteora-dlmm.so.gz",
-      "sha256": "d296c6771cec945601027613ca637c1be6721044c5859009d41c453477844c1f"
+      "sha256": "54a3415532ebe838778ff29383f6ea3f2e063cb250d39ed1981e8858210e567a"
     },
     {
       "name": "saros-dlmm",
@@ -253,8 +253,8 @@
       "name": "goonfi-v2",
       "programId": "goonuddtQRrWqqn5nFyczVKaie28f3kDkHWkHtURSLE",
       "file": "goonfi-v2.so.gz",
-      "sha256": "1d81635bfbcf26efd0c21eef867292321dcb4405e6d0b0ed30c6b0325e9d1039",
-      "redeploySlot": 479652230
+      "sha256": "7a160dcf42be4b12e1276aae5c1e7444017b3f9ca76330801dac7223691d5bb0",
+      "redeploySlot": 484973730
     },
     {
       "name": "raydium-launchlab",
@@ -344,13 +344,6 @@
       "name": "hylo",
       "programId": "HYEXCHtHkBagdStcJCp3xbbb9B7sdMdWXFNj6mdsG4hn",
       "file": "hylo.so.gz",
-      "sha256": "64b9abb77df359aca5705eb0c8bd4c75eb7f241cc35e88f2d42c8e5d74a7ab84",
-      "redeploySlot": 465473117
-    },
-    {
-      "name": "hylo-upgraded",
-      "programId": "HYEXCHtHkBagdStcJCp3xbbb9B7sdMdWXFNj6mdsG4hn",
-      "file": "hylo-upgraded.so.gz",
       "sha256": "a201e7c87edcd8a8226e1d28096820165ba016f04f956642e67dce5a3a9c37eb",
       "redeploySlot": 484009318
     },
@@ -358,8 +351,8 @@
       "name": "hylo-stability-pool",
       "programId": "HysTabVUfmQBFcmzu1ctRd1Y1fxd66RBpboy1bmtDSQQ",
       "file": "hylo-stability-pool.so.gz",
-      "sha256": "06bf6677dc9aeaf110fc658319919f3608f92d418e1b3a27207cb2a43b8e94e7",
-      "redeploySlot": 462250276
+      "sha256": "4d03ae267ea4c55809b07eb85564fe2c27e6766abe042fdc5a743e58d500142a",
+      "redeploySlot": 484011636
     },
     {
       "name": "carrot",

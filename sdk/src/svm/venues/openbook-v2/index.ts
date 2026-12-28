@@ -174,6 +174,7 @@ import { address } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 
 const SLUG = "openbook-v2";
@@ -300,7 +301,7 @@ export async function fetchOpenBookV2Config(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<OpenBookV2PoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "openbook-v2", pool, OPENBOOK_V2_PROGRAM_ID));
   const market = await load(pool);
   if (market === null) throw new Error(`${SLUG} market ${pool} does not exist`);
   if (market.length !== MARKET_ACCOUNT_SIZE) {

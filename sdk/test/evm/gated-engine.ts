@@ -412,6 +412,9 @@ export interface UpgradedChain extends GatedEngine {
     readonly router: Address;
     readonly pot: Address;
     readonly pots: Readonly<Record<Address, Address>>;
+    /** Whether that release is CREATE3 (kitchen-evm 1.4.0 on): its Pots cook on the installed
+     *  engine. */
+    readonly create3: boolean;
     readonly fixedPot?: Address;
     readonly sharedPot?: Address;
   };
@@ -569,6 +572,7 @@ export const startUpgradedChain = async (
       pot: earlier.pots[getAddress(owner)]!,
       pots: earlier.pots,
       router: earlier.router,
+      create3: earlier.create3,
       ...(legacyFixed === undefined ? {} : { fixedPot: legacyFixed, sharedPot: legacyShared! }),
     },
     pot,

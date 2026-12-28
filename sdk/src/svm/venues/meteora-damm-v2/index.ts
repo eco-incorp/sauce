@@ -39,6 +39,7 @@ import type { Address } from "@solana/kit";
 import { ceilDiv, readUintLE } from "../math.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   AccountBytesMap,
   AccountLoader,
@@ -307,7 +308,7 @@ export const meteoraDammV2 = {
     owned: OwnedAccountLoader,
     pool: Address,
   ): Promise<MeteoraDammV2PoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "meteora-damm-v2", pool, PROGRAM_ID));
     const data = await load(pool);
     if (data === null) throw new Error(`meteora-damm-v2 pool ${pool} account not found`);
     const d = decodePool(pool, data);

@@ -2,12 +2,13 @@
  * The Hylo adapter's fetchPoolConfig on the account mainnet holds now. The Hylo exchange account
  * grew from 511 to 639 bytes in ExtendHylo (mainnet slot 481925614), and the upgraded program
  * takes that layout, so the adapter must read it. The fixture is the live account at slot
- * 484279770 (test/svm/fixtures/hylo-upgraded-provenance.json), and every value asserted is one
+ * 486821645 (test/svm/fixtures/hylo-provenance.json), and every value asserted is one
  * that account and its pair and oracle hold at that slot.
  */
 import { resolve } from "node:path";
 import {
   hylo,
+  hyloGate,
   hyloMintOut,
   hyloRedeemCapacity,
   hyloRedeemOut,
@@ -16,19 +17,16 @@ import {
   USDC_PAIR_ACCOUNT,
   USDC_USD_PYTH_FEED,
 } from "../../../src/svm/venues/hylo/index.js";
-import type { HyloMintState, HyloPoolConfig } from "../../../src/svm/venues/hylo/index.js";
+import type {
+  HyloLiveState,
+  HyloMintState,
+  HyloPoolConfig,
+} from "../../../src/svm/venues/hylo/index.js";
 import type { AccountBytesMap } from "../../../src/svm/venues/types.js";
 import { fixtureBytesMap, fixtureLoader, loadFixtures } from "../fixtures.js";
 
-const FIXTURES = resolve(process.cwd(), "test/svm/fixtures/hylo-upgraded");
-// The hyUSD fee vault is not in the upgraded capture; it comes from the earlier hylo-live read, as
-// hylo-redeem-elf's does. The redeem caps read its amount, and no case here reaches its cap.
-const fixtures = [
-  ...loadFixtures(FIXTURES),
-  ...loadFixtures(resolve(process.cwd(), "test/svm/fixtures/hylo-live")).filter(
-    (fixture) => fixture.address === "Hh8N3Fdauxgq1jjcKdzGBR3D8cdkpLZrFEVumL1tYQLp",
-  ),
-];
+const FIXTURES = resolve(process.cwd(), "test/svm/fixtures/hylo");
+const fixtures = loadFixtures(FIXTURES);
 
 // Byte offsets the redeem reads (the adapter's module header), and the pyth price word.
 const PAIR_VIRTUAL_SUPPLY = 36;
@@ -63,7 +61,7 @@ const withByte = (state: AccountBytesMap, address: string, offset: number, value
 };
 
 describe("hylo fetchPoolConfig on the upgraded Hylo account", () => {
-  it("reads the 639-byte Hylo account, its pair and the USDC/USD feed at slot 484279770", async () => {
+  it("reads the 639-byte Hylo account, its pair and the USDC/USD feed at slot 486821645", async () => {
     const load = fixtureLoader(fixtures);
     await expect(hylo.fetchPoolConfig(load, USDC_PAIR_ACCOUNT)).resolves.toMatchObject({
       venue: "hylo",
@@ -72,7 +70,7 @@ describe("hylo fetchPoolConfig on the upgraded Hylo account", () => {
       protocolPausedAtFetch: false,
       pairPausedAtFetch: false,
       verificationTagAtFetch: 1,
-      priceRawAtFetch: 99_977_910n,
+      priceRawAtFetch: 99_979_000n,
       intervalSecsAtFetch: 60n,
       priceScale: 10n,
     });
@@ -98,9 +96,19 @@ describe("hylo quote helpers keep the signatures the export has always had", () 
     // The redeem pays at par less its 20 bps fee: 1e6 in pays 998000, whatever the scale is.
     expect(hyloRedeemOut(live, 7n, 1_000_000n)).toBe(998_000n);
   });
+
+  it("takes a redeem state with no mint fee exponent, which the mint's state adds to it", () => {
+    // The mint fee's exponent is the mint's alone: a redeem state without it still satisfies
+    // HyloLiveState, so a caller that builds one itself is not asked for the field.
+    const full = liveStateFrom(fixtureBytesMap(fixtures));
+    const { mintFeeExpByte: _mintFeeExpByte, ...redeem } = full;
+    const live: HyloLiveState = redeem;
+    expect(hyloRedeemOut(live, 7n, 1_000_000n)).toBe(998_000n);
+    expect(hyloRedeemCapacity(live, 7n)).toBe(hyloRedeemCapacity(full, 7n));
+  });
 });
 
-describe("hylo redeem against the live pair (slot 484279770)", () => {
+describe("hylo redeem against the live pair (slot 486821645)", () => {
   const base = fixtureBytesMap(fixtures);
   const redeemCfg = async (): Promise<HyloPoolConfig> => ({
     ...((await hylo.fetchPoolConfig(fixtureLoader(fixtures), USDC_PAIR_ACCOUNT)) as HyloPoolConfig),
@@ -129,7 +137,7 @@ describe("hylo redeem against the live pair (slot 484279770)", () => {
     expect(live.feeBits).toBe(0n);
   });
 
-  it("refuses every redeem on the live state, whose vault holds one base unit below the floor", async () => {
+  it("refuses every redeem on the live state, whose vault holds one base unit, under the floor", async () => {
     expect(hyloRedeemCapacity(liveStateFrom(base), (await redeemCfg()).priceScale)).toBe(0n);
   });
 
@@ -215,13 +223,27 @@ describe("hylo redeem against the live pair (slot 484279770)", () => {
   });
 
   it("refuses the redeem when the oracle's confidence exceeds its tolerance, at the measured edge", async () => {
-    // Measured on the new ELF: confRaw 149966 paid, 149967 refused (13011). The rule is
-    // conf * 1e9 <= tolerance * price, with the tolerance 1500000 and the price raw 99977910.
+    // Measured on the program: confRaw 149968 paid, 149969 refused (13011). The rule is
+    // conf * 1e9 < (tolerance + 1) * price, with the tolerance 1500000 and the price raw 99979000.
     const cfg = await redeemCfg();
     const withConf = (confRaw: bigint): AccountBytesMap =>
       withU64(withRoomyLiquidity(base, 400_000_000_000n), USDC_USD_PYTH_FEED, PYTH_CONF, confRaw);
-    expect(hylo.referenceQuote(cfg, withConf(149_966n), 1_000_000n, 0n)).toBe(998_000n);
-    expect(hylo.referenceQuote(cfg, withConf(149_967n), 1_000_000n, 0n)).toBe(0n);
+    expect(hylo.referenceQuote(cfg, withConf(149_968n), 1_000_000n, 0n)).toBe(998_000n);
+    expect(hylo.referenceQuote(cfg, withConf(149_969n), 1_000_000n, 0n)).toBe(0n);
+  });
+
+  it("gates the oracle's confidence as the program floors it, one unit each side at two prices", async () => {
+    // Measured on both legs: at raw price 100049293 confidence 150074 pays and 150075 is refused; at
+    // 99999300, 149999 pays and 150000 is refused. The gate refuses from conf * 1e9 >= (tolerance + 1) * price.
+    const cfg = await redeemCfg();
+    const gated = (confRaw: bigint, priceRaw: bigint) => {
+      const at: HyloPoolConfig = { ...cfg, confRawAtFetch: confRaw, priceRawAtFetch: priceRaw };
+      return () => hyloGate(at, at.publishTimeAtFetch);
+    };
+    expect(gated(150_074n, 100_049_293n)).not.toThrow();
+    expect(gated(150_075n, 100_049_293n)).toThrow("confidence exceeds tolerance");
+    expect(gated(149_999n, 99_999_300n)).not.toThrow();
+    expect(gated(150_000n, 99_999_300n)).toThrow("confidence exceeds tolerance");
   });
 
   it("quotes zero above the capacity, so a route never selects a redeem the program would revert", async () => {
@@ -245,12 +267,9 @@ describe("hylo redeem against the live pair (slot 484279770)", () => {
     expect(hyloRedeemCapacity(liveStateFrom(priced), cfg.priceScale)).toBe(0n);
   });
 
-  it("keeps the mint's price and fee: the price's lower confidence bound at a zero fee", async () => {
-    const live = liveStateFrom(base);
+  it("pays the mint at par less the fee, the live price not in the payout", async () => {
     const mintCfg = { ...(await redeemCfg()), direction: "aToB" as const };
-    // 1 USDC base unit per 1e6 in, at the fee-free mint: out = (priceRaw - confRaw) * 10 / 1000.
-    expect(hylo.referenceQuote(mintCfg, base, 1_000_000n, 0n)).toBe(
-      ((live.priceRaw - live.confRaw) * 10n) / 1_000n,
-    );
+    // The live price is 0.99979 and the fee zero: 1,000,000,000 in pays 1,000,000,000 (measured).
+    expect(hylo.referenceQuote(mintCfg, base, 1_000_000_000n, 0n)).toBe(1_000_000_000n);
   });
 });

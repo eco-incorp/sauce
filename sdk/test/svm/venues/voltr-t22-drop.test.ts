@@ -13,7 +13,7 @@ import { fetchVoltrConfig, VOLTR_PROGRAM_ID } from "../../../src/svm/index.js";
 import type { OwnedAccountLoader } from "../../../src/svm/index.js";
 import { makeLegacyMint, makeT22Mint, NON_TRANSFERABLE_TLV } from "../fixtures/token-2022/synth.js";
 import { TOKEN_2022_PROGRAM_ID } from "../../../src/svm/token-program.js";
-import { ownedByShape } from "../fixtures.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 
 const POOL = address("Gj8kURFs8fK3GhiX5Yc6H1HQKSpEvLHeDRZsP6Y2D1je");
 const ASSET_MINT = address("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"); // USDC
@@ -46,7 +46,11 @@ async function loader(assetMintData: Uint8Array): Promise<OwnedAccountLoader> {
     [String(ASSET_MINT), assetMintData],
     [String(lpMint), makeLegacyMint()],
   ]);
-  return ownedByShape(async (addr) => map.get(String(addr)) ?? null);
+  return ownedPool(
+    ownedByShape(async (addr) => map.get(String(addr)) ?? null),
+    POOL,
+    VOLTR_PROGRAM_ID,
+  );
 }
 
 describe("voltr Token-2022 self-drop", () => {

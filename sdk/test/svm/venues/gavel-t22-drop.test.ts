@@ -7,11 +7,12 @@
 import { address, getAddressCodec } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { TOKEN_2022_PROGRAM_ID, type OwnedAccountLoader } from "../../../src/svm/index.js";
-import { ownedByShape } from "../fixtures.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 import {
   fetchGavelConfig,
   GAVEL_POOL_SIZE,
   GAVEL_POOL_DISCRIMINANT,
+  GAVEL_PROGRAM_ID,
 } from "../../../src/svm/venues/gavel/index.js";
 import { makeT22Mint, makeLegacyMint } from "../fixtures/token-2022/synth.js";
 
@@ -52,7 +53,11 @@ function buildPool(): Uint8Array {
 }
 
 function loaderFrom(map: Record<string, Uint8Array>): OwnedAccountLoader {
-  return ownedByShape(async (addr: Address) => map[addr] ?? null);
+  return ownedPool(
+    ownedByShape(async (addr: Address) => map[addr] ?? null),
+    POOL,
+    GAVEL_PROGRAM_ID,
+  );
 }
 
 describe("gavel Token-2022 self-drop", () => {

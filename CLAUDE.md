@@ -1028,7 +1028,10 @@ AT A PRICE: one function per venue of the distributed swap (`raydiumClmm`, `panc
 `(slot: Account[], trader: Account[], amountIn, priceLimit, minOut, recipient: Account)` — arrays
 because a non-`main` function keeps ~16 values — `priceLimit` fee-inclusive in the skill's units,
 each function working out the pool's own sqrt limit (or Phoenix ticks). There is no all-venue
-`swap`: a program names each pool's venue. AT THE POOL'S OWN LIMIT: `<venue>AtLimit` for those nine and Invariant and
+`swap`: a program names each pool's venue. **Crema takes withdrawals only** (its program has no swap
+instruction any more, and no account says so): `crema`, `cremaStopped` and `cremaAtLimit` check the
+pool's owner and return 0, `cremaData`/`cremaCpi` stay the bare instruction, the allocator gives a
+Crema pool no walk, `sauce pools` skips it, and no suite loads its program. AT THE POOL'S OWN LIMIT: `<venue>AtLimit` for those nine and Invariant and
 OpenBook v2 (`(…, priceLots, orders, minOut, recipient)`), and Manifest's `manifest` (no limit: its
 swap has none; Invariant's program does NOT stop at its limit — a swap reaching it with input left
 fails `0x1778` and aborts the transaction, measured at 1,000 USDC on the fixture's window — so there
@@ -1073,7 +1076,7 @@ in the bytecode and cost ~600 CU each, even for a literal, even for an always-fa
 its nine): Raydium-layout pools' tick-array bitmap
 extension (17 accounts, more values than a function holds, so that list is FILLED IN PLACE from a
 literal of one repeated value — a literal of 17 distinct values does not compile in a non-`main`
-function), Invariant's program authority, OpenBook's oracles; Crema and Invariant pass their slot's
+function), Invariant's program authority, OpenBook's oracles; Invariant passes its slot's
 leading tick arrays only (a System program ends them), each count its own `svm.call` site (an
 account array has a fixed element count). At a limit Orca's builder sends the classic `swap` when both mints
 are SPL Token's, `swap_v2` otherwise; at a price always `swap_v2` (so its oracle must be writable
@@ -1393,9 +1396,14 @@ verbs from each command's `--help`. `pot-store.ts` is the Pot store, `~/.sauce/p
 (`--pots <dir>`): one owner-only `<chainId>/<pot>.json` per Pot, linked into place once, nothing
 read and written back; it imports only Node's modules, so `cli-pot-store.test.ts` runs it in
 child processes. Which Pot a cook names, and the engine it cooks on, is `cook-pot.ts`'s: a Pot given
-by address cooks on the engine built for it (`evm/engine.ts#potEngine`: the engine of the release that
-made it, and for a fixed-Router or Shared Pot the one whose release's `fixedRouter` is its `router()`,
-`deployments/pot.ts#potReleaseSet`); an owner (`--owner`, `--wallet`) means
+by address cooks on its Kitchen family's engine (`evm/engine.ts#potEngine`, `deployments/pot.ts#potFamilyEngine`:
+the installed engine for every Pot of the current CREATE3 family, whichever Router a fixed-Router or
+Shared Pot was minted with, and an earlier CREATE2 family's own engine for a Pot placed before CREATE3
+(refused by the `sauce` command and the MCP server once its release is known, for kitchen-evm
+1.0.0 to 1.2.0, whose engines do not run this SDK's programs);
+`deployments/pot.ts#potReleaseSet` gives the release a record names: the one a fixed-Router or
+Shared Pot's Router belongs to, else the family's first set (nothing on chain says which release
+minted any other Pot)); an owner (`--owner`, `--wallet`) means
 the owner's deployed Pot of an earlier release whose engine runs this SDK's programs (`alsoRunsOn`;
 the oldest wins), else the installed release's CREATE3 Pot. Offline the chain cannot say, and the
 Pot store is no stand-in for it: it also keeps what landed on a fork or another network with the
@@ -1406,10 +1414,10 @@ the user names one (`--pot`) or gives an endpoint: `cook-pot.ts#refuseUnchosen` 
 `cookPotOf` in `txCommand` and in both of `sign.ts`'s commands, before any `--fund` transfer, the
 policy or a signature, and the MCP tools `sauce_tx` and `sauce_signed_cook` get it by calling them;
 `sauce pot --offline` and `sauce_pot` show both Pots and build nothing. A Pot given by address
-takes its engine from a record only when the record is its own: its chain and Pot are the ones
+takes its release from a record only when the record is its own: its chain and Pot are the ones
 named and `PotStore#filesOf` says it is `bound` (filed in its chain's directory under its Pot's
 name); any other record is ignored with a note naming its file, a record that cannot be read is a
-note, and with none the engine is the installed one, with a note (a record decides only for a fixed-Router or Shared Pot). A Pot's identity (the release families, an
+note, and with none the engine is the installed one, with a note. The release that the record's Kitchen, owner and salt derive the Pot's address under gives its engine. A Pot's identity (the release families, an
 address, which release made a Pot) is `deployments/pot.ts`'s alone, browser-safe and shared with
 `engine.ts`, the harnesses and the kit: `cli/pots.ts` keeps only records, stores and chain reads.
 `sauce pot` and the MCP `sauce_pot` say which Router a deployed Pot runs from one function,
@@ -1472,7 +1480,7 @@ header's lines say in `cli-examples.e2e.test.ts` (Base, from the wallet `me` the
 `cli-solana-token-methods.e2e.test.ts` (Solana, from `me-solana`).
 The Solana distributed swap's suites (`svm/distributed-swap.e2e.test.ts`,
 `cli-solana-distributed-swap.e2e.test.ts`) and `@sauce/router`'s SVM arm's
-(`std/router/svm.e2e.test.ts`) run nine venues' mainnet programs from a pinned dump: the
+(`std/router/svm.e2e.test.ts`) run the venues' mainnet programs (Crema's excepted) from a pinned dump: the
 programs and the manifest in `test/fixtures/svm-venue-programs/`, every account the pools' swaps
 take beside the other venue fixtures in `test/svm/fixtures/<venue>/`, as `{ address, owner,
 lamports, base64Data }` (`scripts/dump-svm-venues.mjs --redump|--programs|--check --rpc-config <file>`, the
@@ -2135,9 +2143,10 @@ one of those five methods to execute a program during its authenticated callback
 Router answers six V3 callback names (Uniswap, PancakeSwap, Algebra, Synthra, UnitFlow, HyperSwap)
 through one handler.
 
-The engine compiles in one fixed Router, so a Router release ships with an engine built for it. A
-fixed-Router or Shared Pot keeps its Router and runs only on its engine
-(`deployments/pot.ts#potReleaseSet`, `evm/engine.ts#potEngine`). Dynamic Pots move only by their
+A Router release ships with an engine built for its fixed Router, but the Kitchen family's engine
+cooks every Pot of the family: a fixed-Router or Shared Pot keeps its Router and cooks on the
+installed engine too (`evm/engine.ts#potEngine`). The 1.5.2 engine checks a Pot's address, not its
+Router; measured for the Routers of 1.4.0, 1.5.0 and 1.5.2, and not for any other Router. Dynamic Pots move only by their
 owner's `setRouter`. `potRouterUpdate` builds it, proposing only `v12RouterAddress()` where the
 Kitchen hands it out. The SDK never sends it, and no SDK text recommends it: that was the owner's
 call for the 1.2.0 rollout.
@@ -2183,7 +2192,8 @@ GitHub release, from the plan's own number and notes (the default-branch ruleset
 request, so nothing is pushed to `main`). The baseline is found by tag name, not by reachability:
 `v1.0.0` was cut from a side commit, so a reachability-based tool would count from `v0.99.18`. GitHub
 Packages was dropped deliberately — the header of `publish.yml` records why. Only the root version is
-published; workspace packages stay `private`.
+published; workspace packages stay `private`. With `publish_mcp` ticked, the release then starts the MCP
+Registry listing as a run of its own (see "Official MCP Registry" below).
 
 ### What a major means
 
@@ -2216,6 +2226,9 @@ reword future commits.
 
 **The plan is held to npm.** The baseline tag must be a version npm has, and the newest stable one.
 A tag npm lacks (pushed by hand) or a version npm has that no tag names stops the plan with an error.
+Such a tag cannot be moved or deleted while the `v*` ruleset is on (see Hardening below), admins included:
+an admin switches the rule off, deletes the tag and switches the rule back on, and releases stay stopped
+until then.
 npm records no `gitHead` for this package, so nothing else could tie a version to its commit: without
 this, a dispatch after a failed `release` job would compute the same version from a newer commit,
 skip the publish, and tag that commit, which the tarball does not contain.
@@ -2265,7 +2278,62 @@ is already on npm, on any attempt: it cannot show whose it is, and a re-run numb
 which run published it. If that step failed after npm accepted the tarball, compare the registry's
 tarball with this commit's `pnpm pack`, then tag by hand. If the run can no longer be re-run, an admin
 tags the commit the run built (shown on its page) `vX.Y.Z` and creates the release by hand; the next
-dispatch then continues from that tag.
+dispatch then continues from that tag. Either hand-tag path skips the listing, so if the listing is
+wanted, start **Publish to MCP Registry** on `main` with the version afterwards.
+
+**Official MCP Registry.** The release can also list `io.github.eco-incorp/sauce` in the official MCP
+Registry. That is off unless the dispatch's `publish_mcp` box is ticked, because a listed version cannot
+be published again, so leave it off unless the release's listing was decided. Ticked, `publish.yml`'s
+`mcp-listing` job starts `publish-mcp.yml` as a run of its own once the GitHub release exists, and does
+not wait for it. That job needs `actions: write` and nothing else: a `workflow_dispatch` that
+`GITHUB_TOKEN` creates always starts a run, and the run asks for its own OIDC token, so the listing uses
+no secret. If the start fails, the release stays green and the release run's summary carries a warning
+to start the listing by hand. The registry accepts a listing's npm package only when that package's own
+`package.json` carries the listing's name as `mcpName`, so the listing cannot name a package that does not
+claim it. It does not stop another workflow of the organisation from listing a different npm package that
+copies that `mcpName` as a newer version: the registry's npm check (`internal/validators/registries/npm.go`
+in registry v1.8.41) only checks that the listed package carries the listing's name as its `mcpName`, and a
+published version cannot be replaced. The listing run runs `main`'s `.github/scripts/mcp-listing.mjs`,
+and the listing it publishes is the `server.json` packed in the npm tarball of the version, the bytes npm
+served, held to npm's `sha512` integrity for them. Every release carries its own packed listing, and its text
+is exactly as protected as the npm publish itself. No git tag is read: a tag cannot change what is listed. The
+name and `mcpName` come from `main`'s
+`package.json`. A retry of an old version publishes that version's packed listing; a fix to the script on
+`main` reaches a retry only through a new dispatch, since a rerun keeps its commit. A wrong listing is fixed
+by the next release. The packed file keeps the placeholder version `1.0.0` that the committed file has,
+because only the listing run stamps it. The script first waits for npm to serve that version's metadata
+and tarball, checking on the way their name, version, `mcpName` and the tarball's integrity, because npm
+accepts a publish before it serves it: for 1.3.0 the metadata came about eight minutes after the publish
+and the tarball about three minutes after that. The wait asks every 20 s for at most 25 minutes; the
+run's 60-minute limit covers that wait, its last look, the two downloads and mcp-publisher's own retry
+(the sum is in the comment above the job's `timeout-minutes`). Only a 404 and a transient answer (429,
+a 5xx, a request that fails or times out, or a body that does not arrive whole, is not npm's
+metadata, or is not the bytes npm's integrity names) are waited on; a
+different name, version or `mcpName`, or any other status, fails at once. Then the script reads the
+`server.json` packed in that tarball and checks that it lists exactly one package, of `registryType` `npm`
+and the identifier the package's name, under the package's `mcpName`. Only then does it write both
+versions into `server.json`. `mcp-publisher` is pinned by version and by
+the SHA-256 of its archive, checked before its Sigstore bundle and before extraction: the bundle shows
+who built the release, not which bytes.
+
+The workflow does not repeat `publish`, because a retry after an accepted but unanswered publish comes
+back as a duplicate. `mcp-publisher` retries inside that step, for up to 4 minutes (`--retry-timeout`),
+and only while the registry does not yet serve the npm version; any other failure stops at once. CI
+runs `mcp-listing.test.mjs` on every pull request, which checks the committed `server.json` against
+`package.json` and against the registry's schema (`.github/scripts/mcp-server.schema.json`, validated
+offline). The registry's `validate` posts to its live service, so only the listing run calls it.
+
+**Recovery of the listing.** A listing run that fails leaves the release complete: npm has the version,
+and the tag exists. For a transient failure, re-run that run ("Re-run failed jobs"). A rerun keeps the
+commit it started from, so it runs the script and the workflow as they were, and a fix merged to `main`
+reaches it only through a new dispatch. After a fix on `main`, when the run cannot be re-run, or when the
+start itself failed (the warning in the release run's summary), dispatch **Publish to MCP Registry** on
+`main` with the exact npm version. An npm version without `mcpName` is
+refused, so the metadata change has to be in a release first. A retry after the registry accepted the
+version, but the listing run lost its answer, is refused as a duplicate while the listing is live (the
+publisher's message offers `--skip-existing`, which this workflow does not use). To tell, read the
+listing: `GET https://registry.modelcontextprotocol.io/v0/servers/io.github.eco-incorp%2Fsauce/versions/<version>`
+answers 200 when that version is live, and 404 when it is not.
 
 **A misstated number.** A merged commit message cannot be edited, and a revert of a `feat!` still
 counts as breaking, so the computed number can be wrong. Dispatch with `release_as` (`X.Y.Z`, above
@@ -2280,10 +2348,25 @@ carries the old one (a `v*` tag-push trigger and a dispatch with a typed `versio
 and `NPM_TOKEN` is an organisation secret granted to the repository, with no environment scoping it
 to a ref. What closes that is repository administration: an environment (`npm`) whose deployment
 branches are `main` only, holding the token instead of the organisation, referenced by `environment:`
-on the `publish` job and on `deprecate.yml`; and a tag ruleset on `refs/tags/v*`. A ruleset can stop a
-tag moving or being deleted. Whether it can also reserve creation for this workflow depends on its
-bypass list, because the release job creates the tag with `GITHUB_TOKEN`: check that before relying on
-it. Neither is set today.
+on the `publish` job and on `deprecate.yml`. That environment is not set. The tag ruleset is: since
+2026-12-23 a ruleset on `refs/tags/v*` restricts updates and deletions, with an empty bypass list, so no `v*`
+tag can be moved or deleted, admins included, until an admin switches the rule off. It does not restrict
+creation, which stays open to anyone with write access: the release job creates the tag with `GITHUB_TOKEN`,
+and other projects report that GitHub refuses that token's app on a ruleset's bypass list, so restricting
+creation would probably stop the release too. Try it on a throwaway pattern before relying on either.
+
+**The MCP listing is not narrowed by a branch or an environment.** The registry grants
+`io.github.<owner>/*` to any GitHub Actions workflow of that organisation that requests a token for the
+registry. Its `buildPermissions` (`internal/api/handlers/v0/auth/github_oidc.go` in registry v1.8.41)
+reads the `repository_owner` claim and nothing else: no repository, ref, environment or workflow
+condition, and no permission depends on the token's subject. The job runs `main`'s script and takes only
+data from the published package, not from any tag: the listing is the `server.json` packed in the npm
+tarball, so no tag can change what is listed. Whoever can publish an npm version decides its listing text.
+The `main` check in `publish-mcp.yml` guards the ref only,
+as the release's check does. An environment limited to `main` on the
+job would not help either: OIDC holds no stored secret for an environment to keep, and the registry never asks
+which environment a token came from. Keeping the name to this pipeline needs a different verification,
+such as a domain-verified namespace with a key only this pipeline holds.
 
 `docs/changelog.md` is not written by the pipeline and the ruleset needs a pull request for it: dispatch
 with `dry_run` for the number, land the `docs(changelog)` entry (it drives no release), then release.

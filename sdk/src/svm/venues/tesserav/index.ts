@@ -99,6 +99,7 @@ import type { Address } from "@solana/kit";
 import { memoizedFindAssociatedTokenPda } from "../pda-memo.js";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -333,7 +334,7 @@ export async function fetchTesseraVConfig(
   direction: "aToB" | "bToA",
   resolveVault?: TesseraVVaultResolver,
 ): Promise<TesseraVPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "tesserav", pool, TESSERAV_PROGRAM_ID));
   if (direction === "bToA") {
     // See ladder.ts's header: the reverse swap-CPI account order was never
     // independently verified, and a launched-then-failing CPI aborts the

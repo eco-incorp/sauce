@@ -103,7 +103,7 @@ describe("hylo emitQuote (Account model)", () => {
  */
 describe("hylo redeem caps on patched state (sauce-recipes parity)", () => {
   const FEE_VAULT = "Hh8N3Fdauxgq1jjcKdzGBR3D8cdkpLZrFEVumL1tYQLp";
-  const FIXTURES = loadFixtures(resolve(process.cwd(), "test/svm/fixtures/hylo-upgraded"));
+  const FIXTURES = loadFixtures(resolve(process.cwd(), "test/svm/fixtures/hylo"));
   const HUGE = 1_000_000_000_000_000n;
   const U64_MAX = (1n << 64n) - 1n;
   /** The live pair's redeem fee, 20 bps (N4). */

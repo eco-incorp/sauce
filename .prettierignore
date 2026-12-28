@@ -77,3 +77,7 @@ sdk/test/fixtures/sauce-script
 # hand-written and IS formatted.
 sdk/src/recipes/settle.sauce.ts
 sdk/src/svm/recipes/settle.sauce.ts
+# The registry's server.json schema, copied unchanged from the `$schema` URL server.json names. The
+# listing test checks server.json against it offline (.github/scripts/mcp-listing.test.mjs), and
+# formatting it would stop the copy matching what the registry serves.
+.github/scripts/mcp-server.schema.json

@@ -75,6 +75,7 @@ import {
 import { raydiumSqrtPriceAtTick } from "../raydium-clmm/tick-math.js";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -299,7 +300,9 @@ export async function fetchPancakeswapClmmConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<PancakeswapClmmPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(
+    poolOwnedBy(owned, "pancakeswap-clmm", pool, PANCAKESWAP_CLMM_PROGRAM_ID),
+  );
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG}: pool account ${pool} not found`);
   if (data.length !== POOL_ACCOUNT_SIZE) {

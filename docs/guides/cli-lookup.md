@@ -222,9 +222,9 @@ sauce pools --chain solana USDC WSOL
 ```
 
 On Solana it finds the pair's pools on the program of each venue whose swap stops at a price limit:
-Raydium CLMM, PancakeSwap CLMM, Byreal and Stabble CLMM, Orca Whirlpools and Cropper, DefiTuna,
-Crema, and Phoenix's markets. Beside each pool's fee, liquidity and price both ways (`sides`, as
-above), it gives:
+Raydium CLMM, PancakeSwap CLMM, Byreal and Stabble CLMM, Orca Whirlpools and Cropper, DefiTuna, and
+Phoenix's markets. Beside each pool's fee, liquidity and price both ways (`sides`, as above), it
+gives:
 
 - `byKey`: how a program finds the pool, as `Orca.Whirlpool.pool(USDC, WSOL, 4)`, the venue's tick
   spacing or fee. This is what [the distributed swap on Solana](solana-distributed-swap.md) lists in
@@ -234,7 +234,8 @@ above), it gives:
   crosses that way, each unused one the System program). A Solana program takes its pools'
   accounts too.
 - `skipped`: each pool the distributed swap skips (no liquidity, swaps switched off, a fee that is
-  more than one rate, paused, a market not open for taking), with why.
+  more than one rate, paused, a market not open for taking), with why. Every Crema pool is among
+  them: Crema's program takes withdrawals only, so a swap there returns 0.
 
 For a program that takes its pools as `main`'s arguments, `--pay <token>` chooses the pools a swap
 paying that token takes: the deepest whose price with the fee is within `--price-limit`, one a venue

@@ -147,6 +147,36 @@ The package pins one compiler and ships the engines that compiler pairs with
   an engine paired with another compiler, naming the one it needs
   ([Which engine runs a program](../api/compiler.md#which-engine-runs-a-program)).
 
+## Moving to SDK 1.3.1
+
+SDK 1.3.1 names the installed engine for every Pot of the current Kitchen, fixed-Router and
+Shared Pots included. Until now `potEngine`, the `sauce` command and the MCP server named the engine
+built for the Router a fixed-Router or Shared Pot was minted with: one minted on kitchen-evm 1.4.0's
+or 1.5.0's Router cooked on engine 1.4.0 or 1.5.0. Engine 1.5.2 cooks those Pots too, so they now
+name it, as a dynamic Pot always did.
+
+- **No Pot moves.** A signed cook already signed is unaffected: its signature names the engine it
+  runs on, and that engine still runs the Pot. Calldata already encoded is unaffected too. Typed
+  data an older SDK printed for a Private Pot with a fixed Router minted on an earlier Router, and
+  signed outside, does not match after the upgrade: sign again, or encode the cook with
+  `encodeCookSigned` and the engine that was signed. `sauce sign --signature` refuses the old
+  signature, and where the owner is known (an endpoint, or `--owner`) it names the engine this cook
+  uses.
+- **A Pot from before CREATE3 keeps its own engine.** A Pot that kitchen-evm 1.3.0 placed before
+  CREATE3 cooks on that release's engine, which runs this SDK's programs. The `sauce` command and the
+  MCP server refuse a cook on a Pot of kitchen-evm 1.0.0 to 1.2.0 once the Pot's release is known, from
+  a chain or the Pot store's record: their engines do not run this SDK's programs, and importing one
+  does not change that. Offline with no record, the cook names the installed engine and says so. A
+  cook built for a 1.3.0 Pot on the installed engine reverts whole and strands no funds, so pass an
+  RPC endpoint, or
+  import the Pot first with `sauce pot import`.
+- **Offline, a record in the Pot store says which release minted a Pot.** With `--pot`, a record that
+  is that Pot's own gives its release, and the engine follows: the installed one for a Pot of the
+  current Kitchen, or the earlier release's own for a Pot placed before CREATE3. Only a Pot placed
+  before CREATE3 needs importing (`sauce pot import` reads the chain and records it).
+- **Neither the choice of a cook's engine nor engine 1.5.2 checks which Router a fixed-Router or
+  Shared Pot has:** whoever relies on one reads `router()` on the Pot.
+
 ## Moving to SDK 1.2.0
 
 SDK 1.2.0 pins compiler **2.6.4** (1.1.0 pinned 2.6.3), EVM engine and Kitchen **1.5.0** (1.1.0
@@ -185,7 +215,9 @@ address is one no Kitchen of that release deploys to.
   swap at HyperSwap V3, use a Pot minted after the switch, under a fresh salt (`--salt <label>`).
   A fixed-Router or Shared Pot keeps its Router for good, and runs only on the engine built for it:
   library code that cooks one names `potEngine(client, pot)` from `/evm/engine`, never
-  `v12EngineAddress()`. `sauce pot` and `sauce_pot` say which Router a deployed Pot runs.
+  `v12EngineAddress()`. This is SDK 1.2.0's rule; SDK 1.3.1 names the installed engine for
+  every Pot of the current Kitchen ([Moving to SDK 1.3.1](#moving-to-sdk-131)).
+  `sauce pot` and `sauce_pot` say which Router a deployed Pot runs.
 - **Which Pot `--owner` and `--wallet` mean.** Online, an owner who already has a deployed Pot at
   that salt from an earlier release whose engine runs this SDK's programs (kitchen-evm 1.3.0's)
   cooks on that Pot, through its own engine. The command says it is an earlier release's Pot, and

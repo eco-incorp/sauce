@@ -1045,10 +1045,11 @@ Options:
 
 Lists the Pot store (--pots, default ~/.sauce/pots): every Pot a command on this machine
 deployed, and every Pot `sauce pot import` recorded. Each with its chain, address, kind
-(private, private-fixed-router or shared), owner and salt; the Kitchen and the release it
-was minted under: the compiler whose programs it runs, and the engine and Kitchen
-versions, with the engine's address; and the transaction that deployed it. It reads no
-chain: what a Pot holds, and whether it is still there, `sauce pot --rpc-url` reads.
+(private, private-fixed-router or shared), owner and salt; the release that minted it (the
+compiler whose programs it runs, and the engine and Kitchen versions); `engine`, the engine's
+address as it was recorded then; and the transaction that deployed it. The text listing
+prints the engine a cook on the Pot names now; the JSON gives each record as written. It
+reads no chain: what a Pot holds, and whether it is still there, `sauce pot --rpc-url` reads.
 
 Examples:
   sauce pot list
@@ -1089,7 +1090,9 @@ salt, for each kind of Pot. An address no release this sauce knows mints is refu
 --owner (and --salt or --salt-hex; default zero), every release's Pot of that owner and
 salt that has code is recorded. A Solana Pot holds nothing that names its owner, so there
 it is found by --owner and its salt: the Kitchen's account for them, and its engine the
-program that owns it. A Pot already recorded keeps its record.
+program that owns it. A Pot already recorded keeps its record. Its record's `release` is the
+release that minted it, and its `engine` the engine's address then: `sauce pot list` prints the
+engine a cook names today.
 
 Examples:
   sauce pot import --chain base --pot 0x…
@@ -1264,17 +1267,18 @@ simulate --block to run on the prices priceLimit was taken from.
 
 On Solana: every pool of the pair at each venue whose swap takes a price limit that stops
 it (Raydium CLMM, PancakeSwap CLMM, Byreal, Stabble CLMM, Orca Whirlpools, Cropper,
-DefiTuna, Crema, and Phoenix's markets), found with getProgramAccounts on each venue's
+DefiTuna, and Phoenix's markets), found with getProgramAccounts on each venue's
 program. For each: its fee, liquidity and price both ways with the fee and as a swap's
 priceLimit, how a program finds it by key (Orca.Whirlpool.pool(USDC, WSOL, 4)) where its
 venue finds pools by key, and its slot paying each token: the nine accounts a swap at it
 takes (program, pool, config, the two vaults, one more account its swap takes, three tick
 arrays), each unused one the System program. A pool the distributed swap skips is listed as
-skipped with why. A token is a symbol the chain registers (SOL for WSOL), or a mint. --pay
-chooses the pools a swap paying that token takes (within --price-limit, one a venue with
---per-venue, --slots of them) and prints them in slot order for main's --args (the System
-program for a slot with none), and their slots as accounts. A venue it could not read leaves
-the listing partial: a note says which, and the command exits 1.
+skipped with why, every Crema pool among them: Crema's program takes withdrawals only, so
+a swap there returns 0. A token is a symbol the chain registers (SOL for WSOL), or a mint.
+--pay chooses the pools a swap paying that token takes (within --price-limit, one a venue
+with --per-venue, --slots of them) and prints them in slot order for main's --args (the
+System program for a slot with none), and their slots as accounts. A venue it could not read
+leaves the listing partial: a note says which, and the command exits 1.
 
 Examples:
   sauce pools --chain base USDC WETH

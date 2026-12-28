@@ -45,9 +45,9 @@ import { CliError, UsageError } from "./args.js";
 import { cookPotOf, refuseUnchosen } from "./cook-pot.js";
 import {
   connect,
-  kitchenFee,
   POT_UNCHECKED,
   reasonOf,
+  requireCookContracts,
   requirePot,
   requirePotOwner,
   sendAndWait,
@@ -243,8 +243,9 @@ export async function signCommand(
         `${signer.address} does not own Pot ${pot}: only its owner, ${owner}, signs the cooks it runs`,
       );
     }
+    // The cook's engine and the Kitchen must have code, as `tx` requires, before anything is signed.
     const [fee, balance, block] = await Promise.all([
-      kitchenFee(client, chain),
+      requireCookContracts(client, chain, at.engine),
       client.getBalance({ address: pot }),
       client.getBlock({ blockTag: "latest" }),
     ]).catch((error: unknown) => {
@@ -296,8 +297,9 @@ export async function signCommand(
     if (!valid) {
       throw new CliError(
         `the signature given is not ${owner}'s over this cook (digest ${digest}): the Pot would ` +
-          "refuse it with BadSignature. Every field is signed: the program and its arguments, " +
-          "value, the fee ceiling, nonce, deadline and submitter must be what the owner signed" +
+          "refuse it with BadSignature. Every field is signed: the engine (this cook names " +
+          `${execution.engine}), the program and its arguments, value, the fee ceiling, nonce, ` +
+          "deadline and submitter must be what the owner signed" +
           (client === undefined
             ? "; an owner that is a contract wallet is checked only with an endpoint"
             : ""),

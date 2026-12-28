@@ -53,26 +53,23 @@
 // oracles (the program itself for one the market has not; its `config` is the market's authority,
 // `extra` its event heap, its ticks its bids, its asks and the System program). An Orca pool's
 // `extra`, its oracle, must be writable at a price, where its swap is `swap_v2`, which declares it
-// writable whatever the fee; at its own limit, for an adaptive fee and a Token-2022 mint. Crema's
-// swap refuses a
-// tick array its map does not mark, and Invariant's takes only the ticks it crosses, so each is passed
-// its slot's first tick array and each after it until a System program. Manifest's `config` is the
-// System program, which its swap takes.
+// writable whatever the fee; at its own limit, for an adaptive fee and a Token-2022 mint.
+// Invariant's swap takes only the ticks it crosses, so it is passed its slot's first tick array and
+// each after it until a System program. Manifest's `config` is the System program, which its swap
+// takes.
 //
 // `trader` is the accounts every swap shares: the authority that signs for the paying account (the
 // Pot, through the Kitchen), the paying token account (`source`), the two mints (`payMint`, then
 // `buyMint`), the SPL Token and Token-2022 programs and the memo program, in that order. Manifest and
 // OpenBook take the authority as their payer, so there it must be writable. `recipient` is the token
-// account the output lands in; Crema and Phoenix pay only into the authority's own.
+// account the output lands in; Phoenix pays only into the authority's own.
 // `amountIn` is in the paid token's base units, and `minOut` the least the recipient may receive from
 // a swap that ran; below it the whole program reverts.
 //
 // AT A PRICE. `priceLimit` is the most one unit bought may cost, fee included, as payToken base units
 // per buyToken base unit times 1e18. A concentrated-liquidity pool's price is a Q64.64 square root of
-// the higher-key token per lower-key token (the pair in the order of the mints' 32-byte keys), except
-// Crema's: it keeps its pair in the order its pool was created in, so its token A may be the higher
-// key. Its price is a Q64.64 square root of its token B per its token A, and paying token A (A to B)
-// makes it fall, whichever key token A is. A pool takes its fee from the input, so its last unit
+// the higher-key token per lower-key token (the pair in the order of the mints' 32-byte keys). A pool
+// takes its fee from the input, so its last unit
 // costs its price divided by `1 − fee`. Each function reads the pool's fee and moves `priceLimit`'s
 // square root toward the trade by `√(1 − fee)`: the pool's last unit, fee paid, then costs
 // `priceLimit` to the rounding of the roots, and every earlier unit less. The roots are rounded
@@ -93,9 +90,9 @@
 // of its own trade here, and a limit a caller computed to keep a walk inside the tick arrays it
 // supplies stays there however the fee moves. 0 is no limit: the program's own bound on Raydium's
 // code, Orca and DefiTuna, an order at any price on Phoenix and OpenBook, and on Invariant none only
-// selling token X; Cropper's and Crema's programs take no 0, and are given their own bound. `minOut`
+// selling token X; Cropper's program takes no 0, and is given its own bound. `minOut`
 // rides in the venue's own least-out field where its instruction has one (`other_amount_threshold`
-// on Raydium's code and the whirlpools', Crema's `amount_limit`, Manifest's `out_atoms`), so the venue
+// on Raydium's code and the whirlpools', Manifest's `out_atoms`), so the venue
 // refuses a swap below it itself; the others' recipient balance is held to it. The instruction is the
 // one a caller would build by hand for the same amount, limit and floor, byte for byte.
 //
@@ -125,7 +122,9 @@
 //
 // SKIPS. A failed call into another program aborts the whole Solana transaction and cannot be
 // caught, so a Solana swap here checks before anything moves: it returns 0 having moved nothing for
-// a missing slot (the System program as its pool), no input, a pool whose swaps are switched off, a
+// a missing slot (the System program as its pool), no input, every Crema pool (Crema's program takes
+// withdrawals only, so its swaps at a price, held to a stop and at its own limit all skip), a pool
+// whose swaps are switched off, a
 // paused pool or a market not open for taking, a pool with no liquidity at its price, a pool already
 // at or past its limit, an input too small to buy one unit at the pool's price after its fee (the
 // most it could buy, as the price only worsens: dust an earlier pool left, which a venue would take
@@ -138,8 +137,9 @@
 // foresee still aborts the transaction: a tick array missing from the slot, and an Invariant input
 // past its limit. A slot that is not the pair, whose program is not the venue's or not the pool's
 // owner ("not a <venue> pool"), and a limit or a floor its order cannot carry, revert: those are the
-// caller's, not the pool's state. Only a missing slot, the System program itself as its pool, is
-// skipped.
+// caller's, not the pool's state. Of those, a Crema function checks only the program and the owner,
+// and skips after them. Only a missing slot, the System program itself as its pool, is skipped
+// before them.
 //
 // Every venue's swap is its own instruction, called with `svm.call`. Its data is a few fixed bytes
 // around little-endian integers, packed into one word and written with one `toBytesLe`, each field
@@ -272,97 +272,6 @@ function dust(paysA: bool, price: Uint256, fee: Uint256, amountIn: Uint256): boo
   return paysA ? kept * square < 1 << 128 : kept << 128 < square;
 }
 
-// A Crema pool's order, in two steps, `cremaOrder` and then `cremaHold`: `clmmOrder`'s, for a pool
-// that keeps its pair in its own order. Crema's program keeps whichever mint a pool was created with
-// first as its token A, at 40, the higher key or the lower, and its price, at 190, is a Q64.64
-// square root of token B per token A. So the way a swap goes is the pool's own: paying token A,
-// whichever key it is, the price falls. `mintA` is the pool's token A, which the caller read.
-// Requires the two mints to be the pair `trader` pays and buys, in either order. Every other step is
-// `clmmOrder`'s, A and B the pool's own: the limit and its rounding (paying token A the pool's limit
-// can lie a hair past the exact one, as there), its √(1 − fee), the window, the dust and the order's
-// bytes. This first step is all the pool alone tells: the order is empty, the window unread, where
-// the pool has no liquidity, its price is already at or past the limit, or the input is dust at it,
-// since the window only moves the limit nearer the price. A swap so skipped does not pay for
-// `cremaStop`'s scan of the slot's last tick array, which is up to 64 reads.
-function cremaOrder(
-  pool: Account,
-  trader: Account[],
-  mintA: Uint256,
-  priceLimit: Uint256,
-  amountIn: Uint256,
-): bytes {
-  const pay = trader[2].address;
-  const buy = trader[3].address;
-  const mintB = svm.sload(pool, 72, 32).toBe();
-  const liquidity = svm.sload(pool, 174, 16).toLe();
-  const price = svm.sload(pool, 190, 16).toLe();
-  const fee = svm.sload(pool, 172, 2).toLe();
-  const paysA = mintA == pay;
-  require(mintA == (paysA ? pay : buy) && mintB == (paysA ? buy : pay), "pool is not the pair");
-  const limit = paysA
-    ? Math.sqrt(Math.mulDiv(1 << 128, 10 ** 18, priceLimit))
-    : Math.sqrt(Math.mulDiv(priceLimit, 1 << 128, 10 ** 18));
-  const root = Math.sqrt((1000000 - fee) * 10 ** 30); // √(1 − fee), times 1e18
-  const own = paysA ? Math.mulDiv(limit, 10 ** 18, root) : Math.mulDiv(limit, root, 10 ** 18);
-  const better = paysA ? price > own : price < own;
-  if (liquidity == 0 || !better || dust(paysA, price, fee, amountIn)) {
-    return hex``;
-  }
-  const word = (amountIn & 0xffffffffffffffff) | (own << 128);
-  return word.toBytesLe(32);
-}
-
-// A Crema pool's order, second step: the order `cremaOrder` gave, as the word its bytes are (`word`),
-// held to the window `stop` ends (`cremaStop`): no further than a tick inside the window's last safe
-// tick, measured from the price's own tick (the price lies within a tick above it), as `clmmOrder`
-// holds a limit. Empty where the window leaves the price no room. The limit is the word's bits from
-// 128, which the window only moves nearer the price, so an order this step empties is one the first
-// step let through for want of the window.
-function cremaHold(pool: Account, word: Uint256, paysA: bool, stop: Uint256): bytes {
-  let own = word >> 128;
-  const price = svm.sload(pool, 190, 16).toLe();
-  const tick = tickAt(pool, 206);
-  let bound = price;
-  if (paysA ? stop + 1 < tick : stop > tick + 2) {
-    const n = paysA ? tick - stop - 1 : stop - tick - 2;
-    bound = ticksAway(price, n, !paysA);
-    if (paysA ? own < bound : own > bound) {
-      bound = closer(price, n, !paysA);
-    }
-  }
-  if (paysA ? own < bound : own > bound) {
-    own = bound;
-  }
-  const better = paysA ? price > own : price < own;
-  if (!better) {
-    return hex``;
-  }
-  const held = (word & 0xffffffffffffffff) | (own << 128);
-  return held.toBytesLe(32);
-}
-
-// `clmmCan` for a Crema pool, whose pair is in its own order (`cremaOrder`): paying its token A,
-// whichever key it is, the price falls. A limit of 0 has been refused by now (`cremaAtLimit`).
-function cremaCan(
-  mintA: Uint256,
-  mintB: Uint256,
-  liquidity: Uint256,
-  price: Uint256,
-  fee: Uint256,
-  pay: Uint256,
-  buy: Uint256,
-  limit: Uint256,
-  amountIn: Uint256,
-): bool {
-  require(limit <= 0xffffffffffffffffffffffffffffffff, "limit past 128 bits");
-  const paysA = mintA == pay;
-  require(mintA == (paysA ? pay : buy) && mintB == (paysA ? buy : pay), "pool is not the pair");
-  if (liquidity == 0 || dust(paysA, price, fee, amountIn)) {
-    return false;
-  }
-  return paysA ? price > limit : price < limit;
-}
-
 // ---------------------------------------------------------------------------------------------
 // The window a swap at a price walks
 // ---------------------------------------------------------------------------------------------
@@ -373,11 +282,10 @@ function cremaCan(
 // reads the limit (`NotEnoughTickArrayAccount` when its accounts hold no more, or
 // `MissingTickArrayBitmapExtensionAccount` when the lookup runs past the pool's own bitmap); a
 // whirlpool's swap stops at the far boundary of the third array of its window and fails on the step
-// after (`TickArraySequenceInvalidIndex`); Crema's past the last initialized tick of the arrays it
-// holds (`NextTickNotFound`). So each swap at a price stops at its window's last safe tick: these
-// return it, and `clmmOrder` holds the limit a tick inside it.
+// after (`TickArraySequenceInvalidIndex`). So each swap at a price stops at its window's last safe
+// tick: these return it, and `clmmOrder` holds the limit a tick inside it.
 //
-// For Raydium's code and Crema that is where the furthest array the slot gives that way begins,
+// For Raydium's code that is where the furthest array the slot gives that way begins,
 // since the swap reaches it by lookup and stops there; and when that array holds the price, the last
 // tick initialized in it that way. A Stopped form whose stop names that array's last initialized
 // tick walks on to it ("Held to a stop"). A tick is an i32 read with its sign bit flipped (biased),
@@ -461,44 +369,6 @@ function whirlpoolStop(
   // spacing of its own.
   const first = tick + spacing >= base + span ? base + span : base;
   return first + 2 * span + 87 * spacing;
-}
-
-// Crema's last safe tick: its slot's leading tick arrays are those its map marks, in walk order, of
-// 64 ticks of 133 bytes at 44 each, initialized when its first byte is 1; an array's index at 8
-// counts arrays of 64 × spacing from the pool's least tick, −443636 rounded to the spacing.
-function cremaStop(slot: Account[], down: bool): Uint256 {
-  const pool = slot[1];
-  const tick = tickAt(pool, 206);
-  // No tick array marked in this direction: its tick places are all the System program, and there is
-  // none to read. The bound at the price itself leaves no room, so the order that follows, after its
-  // pair check, is empty.
-  if (slot[6].address == 0) {
-    return tick;
-  }
-  const spacing = svm.sload(pool, 168, 2).toLe();
-  const span = 64 * spacing;
-  const last = slot[7].address == 0 ? slot[6] : slot[8].address == 0 ? slot[7] : slot[8];
-  const start = 0x80000000 - 443636 + (443636 % spacing) + svm.sload(last, 8, 2).toLe() * span;
-  if (down ? start + span <= tick : start > tick) {
-    return down ? start + span : start;
-  }
-  // The price below the whole array, falling: no initialized tick of it is ahead, and the position
-  // below would be negative. A slot built for a price that has since moved (or for the other
-  // direction) is skipped here, as the other way is.
-  if (tick < start) {
-    return 0;
-  }
-  const here = (tick - start) / spacing;
-  for (let n = 0; n < 64; n = n + 1) {
-    const offset = down ? n : 63 - n;
-    if (down ? offset > here : offset <= here) {
-      return 0;
-    }
-    if (svm.sload(last, 44 + offset * 133, 1).toLe() == 1) {
-      return start + offset * spacing;
-    }
-  }
-  return 0;
 }
 
 // √1.0001^n times 1e18, bounded below by its first four binomial terms in x = √1.0001 − 1 (rounded
@@ -639,7 +509,7 @@ export function defitunaData(
 }
 
 // Crema's `swap`: the direction and exact input first, then the amount, its `amount_limit` (the least
-// out) and its `sqrt_price_limit`.
+// out) and its `sqrt_price_limit`. Crema's program refuses it today: it takes withdrawals only.
 export function cremaData(amountIn: Uint256, limit: Uint256, minOut: Uint256, aToB: bool): bytes {
   require(minOut <= 0xffffffffffffffff, "minOut past 64 bits");
   require(limit <= 0xffffffffffffffffffffffffffffffff, "limit past 128 bits");
@@ -941,89 +811,6 @@ function cpiDefituna(
       slot[8],
     ],
     defitunaData(amountIn, limit, floor, paysA),
-  );
-}
-
-// Crema's layout. The slot's `config` is the pool's `clmm_config`, `extra` its tick-array map. Its
-// swap refuses a tick array its map does not mark, so it is passed only the slot's leading arrays: the
-// first, and each after it until a System program.
-function cpiCrema(
-  slot: Account[],
-  trader: Account[],
-  paysA: bool,
-  amountIn: Uint256,
-  limit: Uint256,
-  floor: Uint256,
-  recipient: Account,
-): void {
-  const source = trader[1];
-  const mintA = paysA ? trader[2] : trader[3];
-  const mintB = paysA ? trader[3] : trader[2];
-  const ownerA = paysA ? source : recipient;
-  const ownerB = paysA ? recipient : source;
-  const data = cremaData(amountIn, limit, floor, paysA);
-  if (slot[7].address == 0) {
-    svm.call(
-      slot[0],
-      [
-        slot[2],
-        slot[1],
-        mintA,
-        mintB,
-        ownerA,
-        ownerB,
-        slot[3],
-        slot[4],
-        slot[5],
-        trader[0],
-        trader[4],
-        slot[6],
-      ],
-      data,
-    );
-    return;
-  }
-  if (slot[8].address == 0) {
-    svm.call(
-      slot[0],
-      [
-        slot[2],
-        slot[1],
-        mintA,
-        mintB,
-        ownerA,
-        ownerB,
-        slot[3],
-        slot[4],
-        slot[5],
-        trader[0],
-        trader[4],
-        slot[6],
-        slot[7],
-      ],
-      data,
-    );
-    return;
-  }
-  svm.call(
-    slot[0],
-    [
-      slot[2],
-      slot[1],
-      mintA,
-      mintB,
-      ownerA,
-      ownerB,
-      slot[3],
-      slot[4],
-      slot[5],
-      trader[0],
-      trader[4],
-      slot[6],
-      slot[7],
-      slot[8],
-    ],
-    data,
   );
 }
 
@@ -1417,105 +1204,6 @@ function swapDefituna(
   );
 }
 
-// Crema's layout, as `cpiCrema` sends it: only the slot's leading tick arrays, which its map marks.
-// A paused pool is skipped.
-function swapCrema(
-  slot: Account[],
-  trader: Account[],
-  amountIn: Uint256,
-  priceLimit: Uint256,
-  recipient: Account,
-): void {
-  const pool = slot[1];
-  if (svm.sload(pool, 747, 1).toLe() != 0) {
-    return;
-  }
-  // The pool's own token A (`cremaOrder`): paying it, whichever key it is, is A to B.
-  const tokenA = svm.sload(pool, 40, 32).toBe();
-  const paysA = tokenA == trader[2].address;
-  // What the pool alone says comes first (`cremaOrder`), so that a pool that cannot trade is not
-  // scanned: the window is read for the order that is left.
-  const first = cremaOrder(pool, trader, tokenA, priceLimit, amountIn);
-  if (first.length == 0) {
-    return;
-  }
-  const stop = cremaStop(slot, paysA);
-  if (stop == 0) {
-    return;
-  }
-  const order = cremaHold(pool, first.toLe(), paysA, stop);
-  if (order.length == 0) {
-    return;
-  }
-  const swap = paysA ? hex`f8c69e91e17587c80101` : hex`f8c69e91e17587c80001`;
-  const mintA = paysA ? trader[2] : trader[3];
-  const mintB = paysA ? trader[3] : trader[2];
-  const ownerA = paysA ? trader[1] : recipient;
-  const ownerB = paysA ? recipient : trader[1];
-  const data = swap.concat(order);
-  if (slot[7].address == 0) {
-    svm.call(
-      slot[0],
-      [
-        slot[2],
-        pool,
-        mintA,
-        mintB,
-        ownerA,
-        ownerB,
-        slot[3],
-        slot[4],
-        slot[5],
-        trader[0],
-        trader[4],
-        slot[6],
-      ],
-      data,
-    );
-  } else if (slot[8].address == 0) {
-    svm.call(
-      slot[0],
-      [
-        slot[2],
-        pool,
-        mintA,
-        mintB,
-        ownerA,
-        ownerB,
-        slot[3],
-        slot[4],
-        slot[5],
-        trader[0],
-        trader[4],
-        slot[6],
-        slot[7],
-      ],
-      data,
-    );
-  } else {
-    svm.call(
-      slot[0],
-      [
-        slot[2],
-        pool,
-        mintA,
-        mintB,
-        ownerA,
-        ownerB,
-        slot[3],
-        slot[4],
-        slot[5],
-        trader[0],
-        trader[4],
-        slot[6],
-        slot[7],
-        slot[8],
-      ],
-      data,
-    );
-  }
-}
-
 // Phoenix: an immediate-or-cancel order at the limit price, for every lot of the input. A market not
 // open for taking, an input under one lot and a limit past the order's 64-bit price are skipped.
 function swapPhoenix(
@@ -1747,7 +1435,9 @@ export function defituna(
   return settled(trader[1], recipient, held, before, minOut);
 }
 
-// Crema, CLMM9tUoggJu2wagPkkqs9eFG4BWhVBZWkP1qv3Sp7tR.
+// Crema, CLMM9tUoggJu2wagPkkqs9eFG4BWhVBZWkP1qv3Sp7tR. Its program takes withdrawals only: a swap
+// it is sent fails, and the whole transaction with it, and no account says so. So a swap at any of
+// its pools is skipped, as at a paused one: 0, having moved and called nothing.
 export function crema(
   slot: Account[],
   trader: Account[],
@@ -1762,10 +1452,7 @@ export function crema(
   }
   const owned = pool.owner == 0xa865993892793f8063d3199efd7fbda5844e3a99b4c73ce660916534b64e4ce6;
   require(owned && slot[0].address == pool.owner, "not a Crema pool");
-  const held = balanceOf(trader[2].address, trader[1]);
-  const before = balanceOf(trader[3].address, recipient);
-  swapCrema(slot, trader, amountIn, priceLimit, recipient);
-  return settled(trader[1], recipient, held, before, minOut);
+  return 0;
 }
 
 // Phoenix, PhoeNiXZ8ByJGLkxNfZRnkUfjvmuYqLR89jjFHGqdXY. Its checks cannot see the book: an order
@@ -1802,14 +1489,13 @@ export function phoenix(
 // further from the stop than, as the window reads ticks: the price the walk was priced from, with the
 // builder's headroom (0, none). A price that has moved further since skips the pool, so a held swap
 // crosses no more initialized ticks than were allowed for, while those in its way stay as they were
-// read. A bound past every tick the walk's way (1 paying the pool's token A, which is the lower key
-// on every venue but Crema; 2^32 - 1 the other) skips the pool whatever its price. On Raydium's
-// code and Crema, bits 224 to 255 carry a deep tick (0, none): the window walked on into its
-// furthest tick array, below. A program written with the
+// read. A bound past every tick the walk's way (1 paying the lower-key token, 2^32 - 1 the other)
+// skips the pool whatever its price. On Raydium's code, bits 224 to 255 carry a deep tick (0,
+// none): the window walked on into its furthest tick array, below. A program written with the
 // venue namespaces calls one of these only for a pool whose stop binds or walks on, and the plain
 // swap otherwise, so a cook no stop binds runs exactly the plain swaps.
 //
-// Raydium's code and Crema stop where the furthest tick array the slot gives that way begins, since
+// Raydium's code stops where the furthest tick array the slot gives that way begins, since
 // the swap reaches it by lookup and fails past its last initialized tick (the window, above). The
 // cook's builder can read that array and name its last initialized tick that way, its deep tick;
 // the window then ends there instead, the limit held a tick inside it, so the swap stays in that
@@ -1857,27 +1543,6 @@ function raydiumDeep(slot: Account[], down: bool, window: Uint256, deep: Uint256
   return window;
 }
 
-// Crema's window walked on to `deep`: the slot's last tick array, of 64 ticks of 133 bytes from 44
-// (`cremaStop`), a tick's state its initialized byte, then its index.
-function cremaDeep(slot: Account[], down: bool, window: Uint256, deep: Uint256): Uint256 {
-  if (window == 0 || slot[6].address == 0 || (down ? deep >= window : deep <= window)) {
-    return window;
-  }
-  const spacing = svm.sload(slot[1], 168, 2).toLe();
-  const span = 64 * spacing;
-  const last = slot[7].address == 0 ? slot[6] : slot[8].address == 0 ? slot[7] : slot[8];
-  const start = 0x80000000 - 443636 + (443636 % spacing) + svm.sload(last, 8, 2).toLe() * span;
-  require(deep >= start &&
-    deep < start + span &&
-    (deep - start) % spacing == 0, "deep: its tick is not in the slot's last tick array");
-  const at = 44 + ((deep - start) / spacing) * 133;
-  if (svm.sload(last, at, 1).toLe() != 1) {
-    return window;
-  }
-  require(tickAt(last, at + 1) == deep, "deep: the tick array is not laid out as Crema's");
-  return deep;
-}
-
 // `swapRaydium`, its window walked on to `deep`.
 function swapRaydiumDeep(
   slot: Account[],
@@ -1920,36 +1585,6 @@ function swapRaydiumDeep(
   }
   // The order's limit is its bits from 128.
   cpiRaydium(slot, trader, paysA, amountIn, order.toLe() >> 128, 0, recipient);
-}
-
-// `swapCrema`, its window walked on to `deep`.
-function swapCremaDeep(
-  slot: Account[],
-  trader: Account[],
-  amountIn: Uint256,
-  priceLimit: Uint256,
-  recipient: Account,
-  deep: Uint256,
-): void {
-  const pool = slot[1];
-  if (svm.sload(pool, 747, 1).toLe() != 0) {
-    return;
-  }
-  const tokenA = svm.sload(pool, 40, 32).toBe();
-  const paysA = tokenA == trader[2].address;
-  const first = cremaOrder(pool, trader, tokenA, priceLimit, amountIn);
-  if (first.length == 0) {
-    return;
-  }
-  const stop = cremaDeep(slot, paysA, cremaStop(slot, paysA), deep);
-  if (stop == 0) {
-    return;
-  }
-  const order = cremaHold(pool, first.toLe(), paysA, stop);
-  if (order.length == 0) {
-    return;
-  }
-  cpiCrema(slot, trader, paysA, amountIn, order.toLe() >> 128, 0, recipient);
 }
 
 export function raydiumClmmStopped(
@@ -2233,28 +1868,7 @@ export function cremaStopped(
   }
   const owned = pool.owner == 0xa865993892793f8063d3199efd7fbda5844e3a99b4c73ce660916534b64e4ce6;
   require(owned && slot[0].address == pool.owner, "not a Crema pool");
-  // Its walk was priced from a price no further from the stop than the tick in bits 192 to 223 (0,
-  // none): one that has moved further since is skipped, so the swap crosses no more than its stop
-  // allowed.
-  const from = (stop >> 192) & 0xffffffff;
-  if (from != 0) {
-    const live = tickAt(pool, 206);
-    // Paying the pool's own token A (`cremaOrder`) the price falls.
-    if (svm.sload(pool, 40, 32).toBe() == trader[2].address ? live > from : live < from) {
-      return 0;
-    }
-  }
-  const limit = stop & 0xffffffffffffffffffffffffffffffffffffffffffffffff;
-  const bound = limit != 0 && limit < priceLimit ? limit : priceLimit;
-  const deep = stop >> 224;
-  const held = balanceOf(trader[2].address, trader[1]);
-  const before = balanceOf(trader[3].address, recipient);
-  if (deep == 0) {
-    swapCrema(slot, trader, amountIn, bound, recipient);
-  } else {
-    swapCremaDeep(slot, trader, amountIn, bound, recipient, deep);
-  }
-  return settled(trader[1], recipient, held, before, minOut);
+  return 0;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2730,8 +2344,8 @@ export function defitunaCpi(
   return held - left;
 }
 
-// Crema, CLMM9tUoggJu2wagPkkqs9eFG4BWhVBZWkP1qv3Sp7tR, at `limit`, its own `sqrt_price_limit`,
-// which its program takes explicitly: give it its own bound, not 0.
+// Crema, CLMM9tUoggJu2wagPkkqs9eFG4BWhVBZWkP1qv3Sp7tR, at `limit`, its own `sqrt_price_limit`:
+// skipped at every pool, as `crema` is.
 export function cremaAtLimit(
   slot: Account[],
   trader: Account[],
@@ -2746,42 +2360,13 @@ export function cremaAtLimit(
   }
   const owned = pool.owner == 0xa865993892793f8063d3199efd7fbda5844e3a99b4c73ce660916534b64e4ce6;
   require(owned && slot[0].address == pool.owner, "not a Crema pool");
-  if (svm.sload(pool, 747, 1).toLe() != 0) {
-    return 0; // paused
-  }
-  // A caller's mistake is refused whatever the pool holds and its window, as `cremaCan`'s are, with
-  // only the two skips above it (no input, a paused pool) before it: a limit of 0, which Crema's
-  // program refuses itself, failing the whole transaction with no reason, and a floor its 8-byte
-  // field cannot carry.
-  require(limit != 0, "Crema takes no zero limit");
-  require(minOut <= 0xffffffffffffffff, "minOut past 64 bits");
-  const pay = trader[2].address;
-  const buy = trader[3].address;
-  const tokenA = svm.sload(pool, 40, 32).toBe();
-  const ok = cremaCan(
-    tokenA,
-    svm.sload(pool, 72, 32).toBe(),
-    svm.sload(pool, 174, 16).toLe(),
-    svm.sload(pool, 190, 16).toLe(),
-    svm.sload(pool, 172, 2).toLe(),
-    pay,
-    buy,
-    limit,
-    amountIn,
-  );
-  if (!ok || slot[6].address == 0) {
-    return 0;
-  }
-  const source = trader[1];
-  const held = svm.sload(source, 64, 8).toLe();
-  const before = svm.sload(recipient, 64, 8).toLe();
-  cpiCrema(slot, trader, tokenA == pay, amountIn, limit, minOut, recipient);
-  return settled(source, recipient, held, before, minOut);
+  return 0;
 }
 
 // Crema's `swap` alone, A to B when `aToB`. `accounts` in its order: the `clmm_config`, the pool,
 // mint A, mint B, token A's and token B's accounts, vault A, vault B, the tick-array map, the
-// authority, SPL Token, then the tick arrays its map marks, in walk order.
+// authority, SPL Token, then the tick arrays its map marks, in walk order. Crema's program refuses
+// it today: it takes withdrawals only.
 export function cremaCpi(
   program: Account,
   accounts: Account[],

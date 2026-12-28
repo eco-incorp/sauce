@@ -96,6 +96,7 @@ import { address } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 
 /** The Earn Pool program — this family's discovered-pool owner. */
@@ -156,7 +157,9 @@ async function fetchHyloStabilityPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<HyloStabilityPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(
+    poolOwnedBy(owned, "hylo-stability-pool", pool, HYLO_STABILITY_POOL_PROGRAM_ID),
+  );
   const data = await load(pool);
   if (data === null) throw new Error(`hylo-stability-pool ${pool} account not found`);
   if (data.length !== POOL_CONFIG_SIZE) {

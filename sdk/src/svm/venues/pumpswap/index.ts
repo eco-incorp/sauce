@@ -33,6 +33,7 @@ import { ceilDiv, readUintLE } from "../math.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 import { TOKEN_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import type {
   AccountBytesMap,
@@ -299,7 +300,7 @@ export const pumpswapAdapter = {
   programId: PUMPSWAP_PROGRAM_ID,
 
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<PumpswapPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "pumpswap", pool, PUMPSWAP_PROGRAM_ID));
     const poolData = await loadAccount(load, pool, "pool");
     if (!hasDiscriminator(poolData, POOL_DISCRIMINATOR)) {
       throw new Error(`pumpswap pool ${pool} discriminator mismatch (not a pump amm Pool account)`);

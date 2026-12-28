@@ -503,7 +503,8 @@ describe("@sauce/router (SVM): the venues' program ids and instructions", () => 
   // Each venue's id and the Anchor instructions its code carries, counted: Orca at its own limit
   // sends `swap` to a pool of SPL Token mints and `swap_v2` to the rest, and at a price `swap_v2` to
   // every pool; Crema's and Invariant's `swap` is written once per direction, whose flag follows it.
-  // Phoenix's and Manifest's are a one-byte tag.
+  // Phoenix's and Manifest's are a one-byte tag. Crema's swaps at a price and at its own limit skip
+  // every pool, so only its `…Cpi` carries an instruction.
   const VENUES: [string, string, Partial<Record<(typeof INSTRUCTIONS)[number], number>>][] = [
     ["RaydiumClmm", RAYDIUM_CLMM_PROGRAM_ID, { swap_v2: 1 }],
     ["PancakeswapClmm", PANCAKESWAP_CLMM_PROGRAM_ID, { swap_v2: 1 }],
@@ -535,7 +536,8 @@ describe("@sauce/router (SVM): the venues' program ids and instructions", () => 
     VENUES.flatMap(([venue, id, ix]) => functionsOf(venue).map((fn) => [fn, id, ix] as const)),
   )("%s carries its venue's program id and instructions, and no other's", (fn, id, ix) => {
     const code = bytecode(fn);
-    const carried: typeof ix = fn === "orcaWhirlpool" ? { swap_v2: 1 } : ix;
+    const carried: typeof ix =
+      fn === "orcaWhirlpool" ? { swap_v2: 1 } : fn === "crema" || fn === "cremaAtLimit" ? {} : ix;
     for (const [, other] of VENUES) expect(count(code, key(other))).toBe(other === id ? 1 : 0);
     for (const name of INSTRUCTIONS)
       expect(count(code, discriminator(name))).toBe(carried[name] ?? 0);
@@ -683,7 +685,6 @@ describe("@sauce/router (SVM): the reasons its checks revert with", () => {
     "limit past 64 bits",
     "limit past 128 bits",
     "limit past its field",
-    "Crema takes no zero limit",
     "debit",
   ];
   const reasons = (name: string): Record<string, number> => {
@@ -716,7 +717,10 @@ describe("@sauce/router (SVM): the reasons its checks revert with", () => {
     const code = hex(compileStdRouter(svmProgramCalling(lower(venue)), "svm").bytecode);
     expect(code.split(Buffer.from(reason).toString("hex")).length - 1).toBe(1);
     const pair = book(venue) ? "market is not the pair" : "pool is not the pair";
-    expect(code.split(Buffer.from(pair).toString("hex")).length - 1).toBe(1);
+    // Crema's skips before it reads a pool.
+    expect(code.split(Buffer.from(pair).toString("hex")).length - 1).toBe(
+      venue === "Crema" ? 0 : 1,
+    );
   });
 
   // At a limit: its data refuses a floor or a limit its instruction cannot carry (Orca's data is two
@@ -753,20 +757,21 @@ describe("@sauce/router (SVM): the reasons its checks revert with", () => {
         });
     else expect(reasons(`${base}Data`)).toEqual({ ...none, ...data });
     if (venue === "OpenbookV2") expect(reasons("openbookV2LotsData")).toEqual({ ...none, ...data });
-    expect(reasons(atLimit)).toEqual({
-      ...none,
-      ...data,
-      [book(venue) ? "market is not the pair" : "pool is not the pair"]: 1,
-      "below minOut": 1,
-      ...(limit === undefined ? {} : { [limit]: 2 }),
-      // and a sqrt price limit wider than its field, whatever the pool's state, checked first too.
-      ...(wide > 0 ? { "limit past 128 bits": wide + 1 } : {}),
-      // Crema's takes no limit of 0, and refuses a floor past its field, before it skips a pool
-      // for its own state, its own check beside the data's.
-      ...(venue === "Crema"
-        ? { "minOut past 64 bits": floors + 1, "Crema takes no zero limit": 1 }
-        : {}),
-    });
+    // Crema's skips every pool: past its program and owner checks it carries nothing.
+    expect(reasons(atLimit)).toEqual(
+      venue === "Crema"
+        ? none
+        : {
+            ...none,
+            ...data,
+            [book(venue) ? "market is not the pair" : "pool is not the pair"]: 1,
+            "below minOut": 1,
+            ...(limit === undefined ? {} : { [limit]: 2 }),
+            // and a sqrt price limit wider than its field, whatever the pool's state, checked
+            // first too.
+            ...(wide > 0 ? { "limit past 128 bits": wide + 1 } : {}),
+          },
+    );
     const cpi = `${base}Cpi`;
     // `…Cpi` writes its data itself (Orca's two swaps' under one floor check), Phoenix's excepted.
     expect(reasons(cpi)).toEqual({

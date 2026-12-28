@@ -143,6 +143,7 @@ import type { Address } from "@solana/kit";
 import { memoizedFindAssociatedTokenPda } from "../pda-memo.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 
@@ -188,7 +189,7 @@ async function fetchPerenaStarPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<PerenaStarPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "perena-star", pool, PERENA_STAR_PROGRAM_ID));
   const decoder = getAddressDecoder();
   const pubkey = (data: Uint8Array, offset: number): Address =>
     decoder.decode(data.subarray(offset, offset + 32));

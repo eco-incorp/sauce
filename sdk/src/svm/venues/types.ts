@@ -108,7 +108,10 @@ export interface SvmVenueAdapter {
    * need. Reads accounts, with their owners, through the OwnedAccountLoader so
    * LiteSVM fixtures work without RPC and a mint is classified by its owner.
    * Throws a clear error naming the gate when the pool is out of scope (status
-   * bits, curve_type, depeg, Token-2022 mints, transfer-fee extensions).
+   * bits, curve_type, depeg, Token-2022 mints, transfer-fee extensions). It
+   * throws before decoding when the account at `pool` is not owned by the
+   * program that owns this venue's pools (`<venue> pool <address> is owned by
+   * <owner>, not <program>`).
    */
   fetchPoolConfig(load: OwnedAccountLoader, pool: Address): Promise<PoolConfig>;
   /** Accounts to attach READ-ONLY for quoting (refs + resolved addresses from PoolConfig). */

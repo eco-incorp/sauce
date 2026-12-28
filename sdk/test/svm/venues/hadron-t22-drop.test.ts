@@ -18,11 +18,12 @@ import {
 import {
   fetchHadronConfig,
   HADRON_PAIR_ACCOUNT_SIZE,
+  HADRON_PROGRAM_ID,
   HADRON_TOKEN_PROGRAM,
   HADRON_SPL_TOKEN_ACCOUNT_SIZE,
 } from "../../../src/svm/venues/hadron/index.js";
 import { makeT22Mint, makeLegacyMint } from "../fixtures/token-2022/synth.js";
-import { ownedByShape } from "../fixtures.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 
 const POOL = address("CcWf5D6BhUTv2tD4ebFFcmCdTUgBWMc8CqqoJvFHGGXi");
 // mintA MUST be a HADRON_ASSET_REGISTRY key, mintB its registered quote.
@@ -49,11 +50,12 @@ function loaderFrom(
 ): OwnedAccountLoader {
   const data: AccountLoader = async (addr: Address) => map[addr] ?? null;
   const byShape = ownedByShape(data);
-  return async (addr: Address) => {
+  const loader: OwnedAccountLoader = async (addr: Address) => {
     const account = await byShape(addr);
     const owner = owners[addr];
     return account === null || owner === undefined ? account : { data: account.data, owner };
   };
+  return ownedPool(loader, POOL, HADRON_PROGRAM_ID);
 }
 
 describe("hadron Token-2022 self-drop", () => {

@@ -103,11 +103,6 @@
     },
     {
       "fixture": "svm-exact-in-programs",
-      "name": "hylo-upgraded",
-      "licence": "closed source (no public program source)"
-    },
-    {
-      "fixture": "svm-exact-in-programs",
       "name": "hylo-stability-pool",
       "licence": "closed source (no public program source)"
     },
@@ -340,11 +335,6 @@
       "fixture": "svm-exact-in-programs",
       "name": "xorca",
       "licence": "LicenseRef-Orca-License"
-    },
-    {
-      "fixture": "svm-venue-programs",
-      "name": "crema",
-      "licence": "closed source (no public program source)"
     },
     {
       "fixture": "svm-venue-programs",

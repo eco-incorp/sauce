@@ -51,10 +51,12 @@ derived from a version.
 
 Pot addresses can change even within a 1.x release: kitchen-evm 1.1.0, 1.2.0 and 1.3.0 each changed
 the Pot address family. kitchen-evm 1.4.0 made new Pots CREATE3. Derive addresses with the SDK
-rather than from a version number. Existing Pots keep their address. A kitchen-evm 1.3.0 Pot, and a
-fixed-Router or Shared Pot, cook on the engine of their release where that engine runs the
-compiler's programs; a dynamic Pot of the current Kitchen, whichever release minted it, cooks on
-the installed engine. An upgrade does not move their funds or migrate them.
+rather than from a version number. Existing Pots keep their address. A Pot placed before CREATE3
+(kitchen-evm 1.3.0) cooks on that release's engine, which runs this SDK's programs. The `sauce`
+command and the MCP server refuse a cook on a Pot of kitchen-evm 1.0.0 to 1.2.0 once they know its
+release, since their engines do not run this SDK's programs. Every Pot of the current Kitchen,
+dynamic, fixed-Router or Shared and whichever release minted it, cooks on the installed engine. An
+upgrade does not move their funds or migrate them.
 [Deployments](reference/deployments.md) lists the SDK's current
 release addresses.
 
@@ -67,6 +69,7 @@ Each SDK release and the five releases it pins:
 
 | SDK     | Compiler | v12-evm | kitchen-evm | v12-svm | kitchen-svm |
 | ------- | -------- | ------- | ----------- | ------- | ----------- |
+| 1.3.1   | 2.6.5    | 1.5.2   | 1.5.2       | 1.4.1   | 1.1.0       |
 | 1.3.0   | 2.6.5    | 1.5.2   | 1.5.2       | 1.4.1   | 1.1.0       |
 | 1.2.1   | 2.6.4    | 1.5.0   | 1.5.0       | 1.4.1   | 1.1.0       |
 | 1.2.0   | 2.6.4    | 1.5.0   | 1.5.0       | 1.4.1   | 1.1.0       |
@@ -117,12 +120,33 @@ which the SDK exports as `@eco-incorp/sauce/compiler`.
 
 ## Unreleased
 
-Same compiler and engines as 1.3.0.
+Same compiler and engines as 1.3.1.
 
 ### SauceScript
 
 - **Removed** (EVM): Ronin (chain id 2020), shut down on 2026-12-21, and with it the `Ronin`
   chain name. A program can no longer be compiled for it.
+
+**Also breaking:** the package root no longer exports `Ronin`, and the `sauce` command and the MCP
+server no longer accept `ronin` or `2020` as a chain.
+
+## SDK 1.3.1 — 2026-12-28
+
+Compiler 2.6.5, v12-evm 1.5.2, kitchen-evm 1.5.2, v12-svm 1.4.1 and kitchen-svm 1.1.0. Same compiler
+and engines as 1.3.0.
+
+### SauceScript
+
+- **Changed (Solana): a Crema swap returns `0` having moved nothing, because Crema's program has
+  switched off swaps.** Since its upgrade on 2026-12-28 Crema takes withdrawals only and refuses
+  every swap, and with SDK 1.3.0 and earlier that failure takes the whole cook with it.
+  `Crema.CLMM.swap` and `@sauce/router`'s `crema`, `cremaStopped` and `cremaAtLimit` now skip the
+  pool without calling Crema, so a cook that names other pools too trades at those. A program that
+  names Crema compiles as before, and a pool's key still finds its pool. `cremaAtLimit` no longer
+  reverts for a wrong pair, a limit of `0` or a floor past 64 bits: it returns `0` there too.
+  `cremaCpi` and `cremaData` write Crema's own instruction as before, and Crema refuses it. A program
+  compiled before this release still sends its Crema swaps, and one that reaches Crema reverts the
+  whole cook; compile it again with this release to get the skip.
 
 ### The `sauce` command and the MCP server
 
@@ -143,6 +167,28 @@ Same compiler and engines as 1.3.0.
   be created, `run` goes on as before: it creates the account, simulates the cook, and sends it
   only if that passes.
 
+- **Fixed: `sauce sign` and the MCP signing tools refuse a cook for an engine the chain lacks, when
+  they read the chain.** A cook on a Private Pot named an engine with no code on the chain, which
+  `sauce tx` refuses. `sign` went on in each of its three forms without checking that code: with a
+  signer it signed the typed data, with a signature it built the cook for that signature, and with
+  neither it printed the typed data alone. With an endpoint, each form now refuses before it signs,
+  builds or prints anything, and names the engine. Without one, `sign` does not read the chain, so
+  it cannot see that code: each form works as before, and an endpoint gives the check.
+- **Changed: a signature over typed data an earlier SDK printed for a Private Pot with a fixed
+  Router minted on an earlier Router no longer matches.** The typed data names the engine, and the
+  engine a cook names changed (see the SDK entry below). Calldata already encoded is unaffected.
+  Typed data printed by an older SDK for such a Pot and signed outside does not match after the
+  upgrade: sign again, or encode the cook with `encodeCookSigned` and the engine that was signed.
+  `sauce sign --signature` refuses it, and where the owner is known (an endpoint, or `--owner`) it
+  names the engine this cook uses.
+
+- **Changed (Solana): `sauce pools` and `sauce_pools` list every Crema pool among the skipped
+  ones, with the reason, `Crema has switched off swaps`.** `sauce simulate` and `sauce run` say the
+  same of a Crema pool a program names, and leave its share of the compute units to the cook's
+  other swaps, as `sauce tx` does. In JSON, and from the MCP tools, that pool's entry in
+  `computeStops` has the reason as `why`. A loop over a Crema pool whose count is not written out
+  leaves the other pools' stops as they are.
+
 ### The testing kit
 
 - **Changed (Solana): in the testing kit, a cook with a Meteora DLMM swap budgets its other swaps
@@ -151,14 +197,38 @@ Same compiler and engines as 1.3.0.
 
 ### SDK
 
+- **Changed (EVM): a fixed-Router or Shared Pot cooks on the installed engine, as every Pot of the
+  current Kitchen does.** Until now `potEngine`, the `sauce` command and the MCP server named the
+  engine built for the Router a fixed-Router or Shared Pot was minted with: one minted on
+  kitchen-evm 1.4.0's or 1.5.0's Router cooked on engine 1.4.0 or 1.5.0. Engine 1.5.2 cooks those
+  Pots too, so they now name it, as a dynamic Pot always did. This is for anyone who names an engine
+  for a cook or reads `potEngine`. No Pot moves, and a signed cook already signed is unaffected: its
+  signature names the engine it runs on, and that engine still runs the Pot. Someone who wants the
+  old engine still names it: a cook takes its engine as an argument, so pass the earlier release's
+  engine address (1.4.0's is `v12ReleaseSet("2.6.3")["v12-evm"].engine`).
+  `sauce pot list` prints the engine a cook on the Pot names now; its JSON, and `sauce_pot_list`,
+  give each record as it was written. Neither the choice of a cook's engine nor engine 1.5.2 checks
+  which Router a fixed-Router or Shared Pot has: whoever relies on one reads `router()` on the Pot.
 - **Changed (`@eco-incorp/sauce/svm`):** `SvmProgramStops` gains `dlmmUnreserved`, the Meteora DLMM
   swaps whose units the first plan leaves out of its budget. `svmProgramStops` leaves the DLMM
   ceiling out of that first plan, so a concentrated-liquidity swap beside a DLMM swap is budgeted
   rather than skipped; the reserved plan still reserves it. It also gains `floor`, the units the cook
   costs with every swap skipped.
-
-**Also breaking:** the package root no longer exports `Ronin`, and the `sauce` command and the MCP
-server no longer accept `ronin` or `2020` as a chain.
+- **Now refused (`@eco-incorp/sauce/svm`): an account that is not the venue's pool.** A
+  `fetchPoolConfig` or exported pool reader that reads the account at the pool address you name
+  refuses it when the venue's program does not own it, before decoding its data. The error names
+  the pool, its owner and the program expected. Before, an account anyone had created with a pool's
+  layout was quoted as that venue's pool. The owner is the one your account loader reports, so it
+  has to report the real one: a placeholder owner, in a test for example, is refused.
+- **Fixed (`@eco-incorp/sauce/svm`): the Hylo mint quote follows what Hylo pays.** Hylo mints hyUSD
+  at par, one for one less its mint fee, while USDC is inside its price band. `hylo.referenceQuote`
+  and the quote a program computes multiplied by the lower end of the oracle's price instead: 0.03%
+  too low at the price measured on mainnet, and it could be too high with USDC above par. They give par less the
+  fee now, and `0` outside the price band, past the oracle's confidence tolerance, for a fee whose
+  unit is not the one Hylo uses, and where hyUSD's supply, or the virtual supply Hylo keeps beside
+  it, would pass 64 bits. A paused pair and a stale oracle are still for `hyloGate` to refuse, not
+  the quote. `hyloMintOut` is the payout alone, with none of those checks. In both directions the
+  oracle's confidence is compared as Hylo compares it, rounded down.
 
 ## SDK 1.3.0 — 2026-12-22
 

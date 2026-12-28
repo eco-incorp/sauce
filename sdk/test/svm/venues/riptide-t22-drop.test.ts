@@ -15,13 +15,14 @@ import {
   OFF_MINT_A,
   OFF_MINT_B,
   POOL_ACCOUNT_SIZE,
+  RIPTIDE_PROGRAM_ID,
 } from "../../../src/svm/venues/riptide/index.js";
 import {
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   type OwnedAccountLoader,
 } from "../../../src/svm/index.js";
-import { ownedByShape } from "../fixtures.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 import { makeLegacyMint, makeT22Mint } from "../fixtures/token-2022/synth.js";
 
 const POOL = address("6Vzx4ASRjUPW2yBxHdBT3hDam2zxB6UmhM2MYYM5k8ci");
@@ -38,11 +39,15 @@ function synthPool(): Uint8Array {
 
 function loader(mintOverrides: Record<string, Uint8Array>): OwnedAccountLoader {
   const pool = synthPool();
-  return ownedByShape(async (addr) => {
-    if (addr === POOL) return pool;
-    if (addr in mintOverrides) return mintOverrides[addr];
-    return null;
-  });
+  return ownedPool(
+    ownedByShape(async (addr) => {
+      if (addr === POOL) return pool;
+      if (addr in mintOverrides) return mintOverrides[addr];
+      return null;
+    }),
+    POOL,
+    RIPTIDE_PROGRAM_ID,
+  );
 }
 
 describe("riptide Token-2022 self-drop", () => {

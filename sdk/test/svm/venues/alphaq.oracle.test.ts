@@ -23,12 +23,11 @@ import {
   __alphaqQuoteForTest as alphaqQuote,
 } from "../../../src/svm/venues/alphaq/index.js";
 import type { OwnedAccountLoader } from "../../../src/svm/venues/types.js";
-import { ownedByShape } from "../fixtures.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 type Fixture = {
-  market: { address: string; dataBase64: string };
-  stats: { address: string; dataBase64: string };
+  market: { address: string; owner: string; dataBase64: string };
+  stats: { address: string; owner: string; dataBase64: string };
   priceAt56_over_1e10: number;
 };
 const load = (name: string): Fixture =>
@@ -37,14 +36,21 @@ const load = (name: string): Fixture =>
 const syrup = load("syrupu-usdc");
 const jlpStale = load("jlp-usdc-stale");
 
+/** The fixture's accounts, each with the owner the recording holds: its market and stats by alphaq. */
 function loaderFor(fx: Fixture, statsOverride?: Uint8Array): OwnedAccountLoader {
-  const bytes: Record<string, Uint8Array> = {
-    [fx.market.address]: Uint8Array.from(Buffer.from(fx.market.dataBase64, "base64")),
-    [fx.stats.address]:
-      statsOverride ?? Uint8Array.from(Buffer.from(fx.stats.dataBase64, "base64")),
+  const accounts: Record<string, { data: Uint8Array; owner: Address }> = {
+    [fx.market.address]: {
+      data: Uint8Array.from(Buffer.from(fx.market.dataBase64, "base64")),
+      owner: address(fx.market.owner),
+    },
+    [fx.stats.address]: {
+      data: statsOverride ?? Uint8Array.from(Buffer.from(fx.stats.dataBase64, "base64")),
+      owner: address(fx.stats.owner),
+    },
   };
-  return ownedByShape(async (a: Address) => bytes[a as unknown as string] ?? null);
+  return async (a: Address) => accounts[a as unknown as string] ?? null;
 }
+
 /** The crank timestamp baked into a fixture's stats bytes (u64 LE @48). */
 function fixtureTs(fx: Fixture): bigint {
   const d = Uint8Array.from(Buffer.from(fx.stats.dataBase64, "base64"));

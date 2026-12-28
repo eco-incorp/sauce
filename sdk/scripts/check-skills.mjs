@@ -458,8 +458,6 @@ const UNDECLARED_NAMES = {
       "Raydium CLMM's error for a price limit on the wrong side of the price, a venue program's, which the package does not decode",
     InvalidSqrtPriceLimitDirection:
       "Orca Whirlpools' error for a price limit on the wrong side of the price, a venue program's, which the package does not decode",
-    WrongSqrtPriceLimit:
-      "Crema's error for a price limit on the wrong side of the price, a venue program's, which the package does not decode",
   },
 };
 const undeclaredUsed = new Set(); // "<skill>/<name>"

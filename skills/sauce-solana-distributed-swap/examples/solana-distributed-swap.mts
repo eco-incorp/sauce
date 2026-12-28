@@ -15,10 +15,6 @@ import { routes } from "@eco-incorp/sauce";
 import { resolveSdkModule, resolveSdkPackage } from "@eco-incorp/sauce/compiler";
 import {
   BYREAL_PROGRAM_ID,
-  CREMA_OFF_FEE_RATE,
-  CREMA_OFF_LIQUIDITY,
-  CREMA_OFF_SQRT_PRICE,
-  CREMA_PROGRAM_ID,
   CROPPER_PROGRAM_ID,
   DEFITUNA_PROGRAM_ID,
   getAddressEncoder,
@@ -113,19 +109,25 @@ const VENUES: [string, string, string, string][] = [
   ["Orca.Whirlpool", "orcaWhirlpool", ORCA_WHIRLPOOL_PROGRAM_ID, "Orca Whirlpools"],
   ["Cropper.Whirlpool", "cropper", CROPPER_PROGRAM_ID, "Cropper"],
   ["Defituna.Fusion", "defituna", DEFITUNA_PROGRAM_ID, "DefiTuna"],
-  ["Crema.CLMM", "crema", CREMA_PROGRAM_ID, "Crema"],
   ["Phoenix.Market", "phoenix", PHOENIX_PROGRAM_ID, "Phoenix"],
 ];
 const ARGS = "slot, trader, amountIn, priceLimit, minOut, recipient";
 // The venues swapping at a price: Meteora DLMM's namespace is an exact input, which this program
-// cannot stop at a price.
+// cannot stop at a price, and Crema's program takes withdrawals only, so its swap returns 0.
 const named = routes
   .sourceGlobals("solana")
-  .venues.filter((one) => one.methods.some((method) => method.includes("priceLimit")));
+  .venues.filter(
+    (one) =>
+      one.namespace !== "Crema.CLMM" && one.methods.some((method) => method.includes("priceLimit")),
+  );
 check(
   named.map((one) => `${one.namespace} ${one.program}`).join() ===
     VENUES.map(([namespace, , id]) => `${namespace} ${id}`).join(),
-  "the SDK names the nine venues as the skill does, each for its program",
+  "the SDK names the eight venues as the skill does, each for its program",
+);
+check(
+  prose.includes("its program takes withdrawals only, so a swap there returns `0`"),
+  "the skill says why Crema is left out",
 );
 for (const [namespace, fn, id, venue] of VENUES) {
   check(
@@ -176,13 +178,10 @@ for (const [offset, what] of [
   [OFF_SQRT_PRICE, "its sqrt price"],
 ] as const)
   check(library.includes(`svm.sload(pool, ${offset}, `), `the library reads ${what} at ${offset}`);
-for (const [offset, what] of [
-  [CREMA_OFF_FEE_RATE, "Crema's fee rate"],
-  [CREMA_OFF_LIQUIDITY, "its liquidity"],
-  [CREMA_OFF_SQRT_PRICE, "its sqrt price"],
-  [OFF_TAKER_FEE_BPS, "Phoenix's taker fee"],
-] as const)
-  check(library.includes(`svm.sload(pool, ${offset}, `), `the library reads ${what} at ${offset}`);
+check(
+  library.includes(`svm.sload(pool, ${OFF_TAKER_FEE_BPS}, `),
+  `the library reads Phoenix's taker fee at ${OFF_TAKER_FEE_BPS}`,
+);
 for (const row of [
   "| fee rate, in millionths | 45 (u16) |",
   "| liquidity, sqrt price (Q64.64), tick | 237 (u128), 253 (u128), 269 (i32) |",

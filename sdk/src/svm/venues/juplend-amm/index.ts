@@ -117,6 +117,7 @@ import type { Address } from "@solana/kit";
 import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   OwnedAccountLoader,
   PoolConfig,
@@ -283,7 +284,7 @@ export const juplendAmm = {
     pool: Address,
     swap0to1 = true,
   ): Promise<JuplendAmmPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "juplend-amm", pool, JUPLEND_AMM_PROGRAM_ID));
     const data = await load(pool);
     if (data === null) throw new Error(`juplend-amm pool ${pool} account not found`);
     if (data.length !== DEX_ACCOUNT_SIZE) {

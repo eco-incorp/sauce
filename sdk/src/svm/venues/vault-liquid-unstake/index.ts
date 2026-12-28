@@ -92,6 +92,7 @@ import { address, getAddressCodec } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { memoizedFindAssociatedTokenPda } from "../pda-memo.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig, VenueAccount } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -205,7 +206,9 @@ export const vaultLiquidUnstake = {
     owned: OwnedAccountLoader,
     pool: Address,
   ): Promise<VaultLiquidUnstakePoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(
+      poolOwnedBy(owned, "vault-liquid-unstake", pool, address(PROGRAM_ID)),
+    );
     const lstData = await load(pool);
     if (lstData === null) throw new Error(`${SLUG} lstInfo ${pool} not found`);
     if (!discMatches(lstData, LST_INFO_DISCRIMINATOR)) {

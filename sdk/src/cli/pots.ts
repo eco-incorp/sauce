@@ -58,6 +58,7 @@ import {
 } from "../deployments/index.js";
 import {
   potAddressIn,
+  potFamilyEngine,
   potGateSalt,
   potReleaseSet,
   preferredReleaseSets,
@@ -254,6 +255,18 @@ export function recordPotRelease(record: PotRecord): PotRelease | undefined {
 export const recordKind = (record: PotRecord): PotKind =>
   recordPotRelease(record)?.kind ?? record.kind;
 
+/**
+ * The engine a cook on a record's Pot names: its family's, told from its address
+ * ({@link recordPotRelease}), and the record's own only where no release this SDK knows derives the
+ * Pot. An earlier SDK wrote the engine of the Router a fixed-Router Pot had, which is not the one a
+ * cook names now.
+ */
+export function recordEngine(record: PotRecord): string | undefined {
+  const found = recordPotRelease(record);
+
+  return found === undefined ? record.engine : potFamilyEngine(found.family);
+}
+
 /** A record's release as a reader reads it: the one it names, else the one its address tells. */
 export function recordRelease(record: PotRecord): PotRecord["release"] {
   if (record.release !== undefined) return record.release;
@@ -271,6 +284,8 @@ export interface RecordFacts {
   readonly kind: PotKind;
   /** The release the record names, else the one its address tells; none where neither does. */
   readonly release: PotRecord["release"];
+  /** The engine a cook on the Pot names ({@link recordEngine}); none where neither tells. */
+  readonly engine?: string;
   /** Why its address cannot be read, where a field of the record is no address. */
   readonly unreadable?: string;
 }
@@ -284,11 +299,16 @@ export interface RecordFacts {
  */
 export function recordFacts(record: PotRecord): RecordFacts {
   try {
-    return { kind: recordKind(record), release: recordRelease(record) };
+    return {
+      kind: recordKind(record),
+      release: recordRelease(record),
+      engine: recordEngine(record),
+    };
   } catch (error) {
     return {
       kind: record.kind,
       release: record.release,
+      ...(record.engine === undefined ? {} : { engine: record.engine }),
       unreadable: errorText(error),
     };
   }
@@ -349,14 +369,14 @@ async function evmRecord(input: {
   readonly origin: PotRecord["origin"];
   readonly deployment?: PotRecord["deployment"];
   readonly unknown?: () => Promise<{ readonly hash?: Hex; readonly kind?: PotKind }>;
-  /** A fixed-Router or Shared Pot's `router()`: the Router it runs, which names the engine built for it. */
+  /** A fixed-Router or Shared Pot's `router()`: the Router it was minted with, naming its release. */
   readonly router?: () => Promise<Address | undefined>;
 }): Promise<PotRecord> {
   const known = v12PotRelease(input);
   const read = known === undefined ? await input.unknown?.() : undefined;
   const family = known?.family;
-  // A fixed-Router or Shared Pot of a CREATE3 family runs only on the engine built for the Router it
-  // was minted with, which the Pot says; any other Pot is its family's first set.
+  // A fixed-Router or Shared Pot of a CREATE3 family names the release that minted it by the Router
+  // it was minted with, which the Pot says. Its engine is its family's, whatever that Router is.
   const fixed = family?.scheme === "create3" && known?.kind !== "private";
   const router = fixed ? await input.router?.() : undefined;
   const set =
@@ -389,9 +409,8 @@ async function evmRecord(input: {
     kind,
     kitchen: getAddress(input.kitchen),
     ...identity,
-    ...(set === undefined
-      ? {}
-      : { engine: getAddress(set["v12-evm"].engine!), release: releaseOf(set) }),
+    ...(family === undefined ? {} : { engine: potFamilyEngine(family) }),
+    ...(set === undefined ? {} : { release: releaseOf(set) }),
     sdk: sdkVersion(),
     ...(input.deployment === undefined ? {} : { deployment: input.deployment }),
     recordedAt: new Date().toISOString(),

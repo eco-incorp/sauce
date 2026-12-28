@@ -559,13 +559,14 @@ describe("offline, with an earlier release's Pot recorded for the owner", () => 
   });
 });
 
-describe("offline, a CREATE3 Pot's record decides its engine only where its Router is fixed", () => {
-  // The 1.4.0 release's row: its Router, R1, is the one the Pots minted before the switch were fixed
-  // to, and its engine, E1, the only one that runs them.
+describe("offline, a CREATE3 Pot cooks on the installed engine, whatever its record names", () => {
+  // The 1.4.0 release's row: the engine its record names, E1, which the installed engine replaces for
+  // every Pot of the current Kitchen family, whichever Router it was minted with.
   const R14 = v12ReleaseSet("2.6.3");
   const E1 = getAddress(R14["v12-evm"].engine!);
   const FIXED = getAddress(v12PredictPot(OWNER, DEFAULT_POT_SALT, { routerFixed: true }));
   const SHARED = getAddress(v12PredictPot(zeroAddress, DEFAULT_POT_SALT));
+  const BOGUS = "0x000000000000000000000000000000000000bEEF";
   /** What an earlier SDK wrote for a dynamic CREATE3 Pot: the engine it was minted under. */
   const DYNAMIC: PotRecord = {
     schema: "sauce.pot/1",
@@ -611,39 +612,40 @@ describe("offline, a CREATE3 Pot's record decides its engine only where its Rout
     const run = await txOf(DYNAMIC);
     expect(run.code).toBe(0);
     expect(cookedOn(run)).toEqual({ pot: CURRENT, engine: ENGINE });
-    expect(run.stderr).toContain(
-      `names the engine ${E1}; a Pot whose Router can move cooks on ${ENGINE}, offline as online.`,
-    );
+    expect(run.stderr).toContain(`names the engine ${E1}; this cook names ${ENGINE}`);
     // The record did not decide the engine, so no note says it did.
     expect(run.stderr).not.toContain("The engine is the one the Pot store records");
   });
 
-  it("cooks a fixed-Router Pot on the engine its record names, when it is one of the family's", async () => {
+  it("cooks a fixed-Router Pot on the installed engine, not the one its record names", async () => {
     const run = await txOf({ ...DYNAMIC, kind: "private-fixed-router", pot: FIXED });
     expect(run.code).toBe(0);
-    expect(cookedOn(run)).toEqual({ pot: FIXED, engine: E1 });
-    expect(run.stderr).toContain("The engine is the one the Pot store records");
-    expect(run.stderr).toContain("v12-evm 1.4.0");
+    expect(cookedOn(run)).toEqual({ pot: FIXED, engine: ENGINE });
+    expect(run.stderr).toContain(`names the engine ${E1}; this cook names ${ENGINE}`);
+    expect(run.stderr).not.toContain("The engine is the one the Pot store records");
+    expect(run.stderr).not.toContain("runs only on the engine built");
   });
 
-  it("falls back to the installed engine, saying so, for a record that names none of the family's", async () => {
+  it("names the installed engine for a record that names an engine none of the family's", async () => {
     const run = await txOf({
       ...DYNAMIC,
       kind: "private-fixed-router",
       pot: FIXED,
-      engine: "0x000000000000000000000000000000000000bEEF",
+      engine: BOGUS,
     });
     expect(run.code).toBe(0);
     expect(cookedOn(run)).toEqual({ pot: FIXED, engine: ENGINE });
-    expect(run.stderr).toContain("names no engine of its release family");
-    expect(run.stderr).toContain("runs only on the engine built for its Router");
+    expect(run.stderr).toContain(
+      `names the engine ${getAddress(BOGUS)}; this cook names ${ENGINE}`,
+    );
   });
 
-  it("cooks a Shared Pot on the engine its record names, as a fixed-Router one", async () => {
+  it("cooks a Shared Pot on the installed engine, not the one its record names", async () => {
     const run = await txOf({ ...DYNAMIC, kind: "shared", owner: zeroAddress, pot: SHARED });
     expect(run.code).toBe(0);
-    expect(cookedOn(run)).toEqual({ pot: SHARED, engine: E1 });
-    expect(run.stderr).toContain("The engine is the one the Pot store records");
+    expect(cookedOn(run)).toEqual({ pot: SHARED, engine: ENGINE });
+    expect(run.stderr).toContain(`names the engine ${E1}; this cook names ${ENGINE}`);
+    expect(run.stderr).not.toContain("The engine is the one the Pot store records");
   });
 
   // What an earlier SDK wrote of a CREATE3 Pot, as it really wrote it: SDK 1.1.0 knew no CREATE3
@@ -665,7 +667,7 @@ describe("offline, a CREATE3 Pot's record decides its engine only where its Rout
     deployment: { tx: TX, block: "39000000", blockHash: BLOCK_HASH, from: OWNER },
     recordedAt: "2026-11-19T10:00:00.000Z",
   });
-  const CAUTIOUS = "names no engine of its release family";
+  const CAUTIOUS = "names no engine: the engine is";
 
   describe("a record's kind is what its address says, not what its `kind` field says", () => {
     it.each(["private-fixed-router", "shared", "bogus"])(
@@ -674,22 +676,22 @@ describe("offline, a CREATE3 Pot's record decides its engine only where its Rout
         const run = await txOf({ ...DYNAMIC, kind } as unknown as PotRecord);
         expect(run.code).toBe(0);
         expect(cookedOn(run)).toEqual({ pot: CURRENT, engine: ENGINE });
-        expect(run.stderr).toContain(`a Pot whose Router can move cooks on ${ENGINE}`);
+        expect(run.stderr).toContain(`this cook names ${ENGINE}`);
         expect(run.stderr).not.toContain("The engine is the one the Pot store records");
       },
     );
 
-    it("cooks a fixed-Router Pot on the engine its record names though the record says private", async () => {
+    it("cooks a fixed-Router Pot on the installed engine though the record says private", async () => {
       const run = await txOf({ ...DYNAMIC, kind: "private", pot: FIXED });
       expect(run.code).toBe(0);
-      expect(cookedOn(run)).toEqual({ pot: FIXED, engine: E1 });
-      expect(run.stderr).toContain("The engine is the one the Pot store records");
+      expect(cookedOn(run)).toEqual({ pot: FIXED, engine: ENGINE });
+      expect(run.stderr).toContain(`names the engine ${E1}; this cook names ${ENGINE}`);
     });
 
-    it("cooks a Shared Pot on the engine its record names though the record says private", async () => {
+    it("cooks a Shared Pot on the installed engine though the record says private", async () => {
       const run = await txOf({ ...DYNAMIC, kind: "private", owner: zeroAddress, pot: SHARED });
       expect(run.code).toBe(0);
-      expect(cookedOn(run)).toEqual({ pot: SHARED, engine: E1 });
+      expect(cookedOn(run)).toEqual({ pot: SHARED, engine: ENGINE });
     });
 
     it.each(["private", "private-fixed-router"] as const)(
@@ -699,7 +701,7 @@ describe("offline, a CREATE3 Pot's record decides its engine only where its Rout
         expect(run.code).toBe(0);
         expect(cookedOn(run)).toEqual({ pot: FIXED, engine: ENGINE });
         expect(run.stderr).toContain(CAUTIOUS);
-        expect(run.stderr).toContain("runs only on the engine built for its Router");
+        expect(run.stderr).not.toContain("runs only on the engine built");
         expect(run.stderr).not.toContain("The engine is the one the Pot store records");
       },
     );
@@ -732,8 +734,8 @@ describe("offline, a CREATE3 Pot's record decides its engine only where its Rout
         expect(dynamic.stderr).toContain(note);
         expect(dynamic.stderr).toContain("names no engine");
 
-        // A fixed-Router Pot has no engine to take from such a record: the cautious note, as for a
-        // record that names none.
+        // A fixed-Router Pot takes the installed engine, as a dynamic one does, and the record's
+        // damage is said for it too.
         const fixed = await txOf({ ...damaged, kind: "private-fixed-router", pot: FIXED });
         expect(fixed.code).toBe(0);
         expect(cookedOn(fixed)).toEqual({ pot: FIXED, engine: ENGINE });

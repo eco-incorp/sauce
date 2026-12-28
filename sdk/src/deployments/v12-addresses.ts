@@ -55,8 +55,8 @@ export interface V12PotDerivation {
   potProfileHash?: string;
   /**
    * CREATE3: the Router a fixed-Router or Shared Pot minted on this release is fixed to. One minted
-   * earlier keeps its own (`v12ReleaseSet(compiler)["kitchen-evm"].fixedRouter`) and runs on that
-   * release's engine (`potEngine`).
+   * earlier keeps its own (`v12ReleaseSet(compiler)["kitchen-evm"].fixedRouter`), and cooks on the
+   * installed engine like every Pot of the family (`potEngine`).
    */
   fixedRouter?: string;
 }

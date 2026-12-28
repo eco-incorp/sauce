@@ -80,6 +80,7 @@ import type { Address } from "@solana/kit";
 import { ceilDiv, readUintLE } from "../math.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   AccountBytesMap,
   AccountLoader,
@@ -363,7 +364,7 @@ export const meteoraDbc = {
    * variant — see the file header "GATED OUT" list).
    */
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<MeteoraDbcPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "meteora-dbc", pool, METEORA_DBC_PROGRAM_ID));
     const poolData = await load(pool);
     if (poolData === null) throw new Error(`meteora-dbc pool ${pool} account not found`);
     const p = decodePool(pool, poolData);

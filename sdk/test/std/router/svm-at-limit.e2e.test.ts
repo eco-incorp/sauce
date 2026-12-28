@@ -14,9 +14,11 @@
  *     paid, `…AtLimit` what the recipient received;
  *   - an `…AtLimit` returns 0 having moved nothing for every skip its header names, and a swap
  *     below its floor reverts, the venue's own floor first where it has one;
- *   - Raydium's bitmap extension is optional, a Crema slot of fewer arrays passes fewer, Phoenix and
- *     OpenBook trade at a price as well as at any, an adaptive-fee Orca pool trades at a limit, and
- *     Invariant's program refuses an input past its limit rather than stopping there;
+ *   - Crema's program takes withdrawals only and is not in the bank: its `…Data` and `…Cpi` still
+ *     send the recipes' instruction, which fails, and its `…AtLimit` sends none;
+ *   - Raydium's bitmap extension is optional, Phoenix and OpenBook trade at a price as well as at
+ *     any, an adaptive-fee Orca pool trades at a limit, and Invariant's program refuses an input past
+ *     its limit rather than stopping there;
  *   - `phoenixData` given a match limit sends the bytes `routerSvmDataTemplate` writes for it, and
  *     Phoenix matches that many resting orders and stops, the input it did not take left in the
  *     paying account;
@@ -741,7 +743,11 @@ describeSvm("@sauce/router's Solana arm at a pool's own limit", () => {
   };
 
   describe("each swap the recipes build reaches the venue byte for byte: by hand, with …Data, through …Cpi and through …AtLimit", () => {
-    it.each(TEMPLATES.map((t) => [`${t.pool} ${t.direction} ${t.builder}`, t] as const))(
+    it.each(
+      TEMPLATES.filter((t) => t.venue !== "crema").map(
+        (t) => [`${t.pool} ${t.direction} ${t.builder}`, t] as const,
+      ),
+    )(
       "%s",
       async (_, t) => {
         const amountIn = amountOf(pairOf(pool(t.pool), t.direction)[0]);
@@ -823,6 +829,34 @@ describeSvm("@sauce/router's Solana arm at a pool's own limit", () => {
     );
   });
 
+  // Crema's program takes withdrawals only, so no swap there is one a cook can make. `…Data` and
+  // `…Cpi` still build the recipes' instruction, which fails here, the bank holding no Crema
+  // program, and refuse what its fields cannot carry; `…AtLimit` skips the pool.
+  it.each(
+    TEMPLATES.filter((t) => t.venue === "crema").map(
+      (t) => [`${t.pool} ${t.direction} ${t.builder}`, t] as const,
+    ),
+  )(
+    "%s: …Data and …Cpi send the recipes' instruction, …AtLimit sends none",
+    async (_, t) => {
+      const w = ways(t, amountOf(pairOf(pool(t.pool), t.direction)[0]));
+      for (const outcome of [await w.hand(), await w.viaData(), await w.viaCpi()])
+        expect(failed(outcome).cpi).toEqual(w.expected);
+      for (const sent of [w.viaData, w.viaCpi]) {
+        expect(failed(await sent(2n ** 64n)).reason).toBe("minOut past 64 bits");
+        expect(failed(await sent(w.floor, 2n ** 128n)).reason).toBe("limit past 128 bits");
+      }
+      const skipped = succeeded(await w.viaAtLimit());
+      expect([skipped.returned, skipped.paid, skipped.cpi, skipped.changed]).toEqual([
+        0n,
+        0n,
+        undefined,
+        [],
+      ]);
+    },
+    120_000,
+  );
+
   // -----------------------------------------------------------------------------------------
   // What an …AtLimit skips, what reverts, and what each venue's own instruction takes
   // -----------------------------------------------------------------------------------------
@@ -841,7 +875,6 @@ describeSvm("@sauce/router's Solana arm at a pool's own limit", () => {
     ["orca-whirlpool-adaptive", "bToA"],
     ["cropper-sol-usdc", "bToA"],
     ["defituna-sol-usdc", "aToB"],
-    ["crema-sol-usdc", "bToA"],
     ["invariant-usdc-usdt", "xToY"],
   ];
 
@@ -897,12 +930,6 @@ describeSvm("@sauce/router's Solana arm at a pool's own limit", () => {
         direction,
         edit: (_, p) => ({ address: p.pool, offset: 389, bytes: [16] }),
       });
-    skips.push({
-      why: "a paused pool",
-      pool: "crema-sol-usdc",
-      direction: "bToA",
-      edit: (_, p) => ({ address: p.pool, offset: 747, bytes: [1] }),
-    });
     for (const direction of ["baseIn", "quoteIn"]) {
       skips.push({
         why: "a missing slot",
@@ -1195,7 +1222,6 @@ describeSvm("@sauce/router's Solana arm at a pool's own limit", () => {
       ["cropper-sol-usdc", "bToA"],
       ["defituna-sol-usdc", "aToB"],
       ["defituna-sol-usdc", "bToA"],
-      ["crema-sol-usdc", "bToA"],
       ["invariant-usdc-usdt", "xToY"],
       ["invariant-usdc-usdt", "yToX"],
     ] as const)(
@@ -1359,7 +1385,8 @@ describeSvm("@sauce/router's Solana arm at a pool's own limit", () => {
     // The authority signs the swap, so the program it calls must be the venue's own: `…Cpi` checks
     // the program it is given, `…AtLimit` the slot's against the pool's owner.
     // The trader's mints are the caller's too: a pool or market that is not the pair reverts.
-    it.each(Object.keys(REASONS))(
+    // Crema's skips before it reads a pool.
+    it.each(Object.keys(REASONS).filter((venue) => venue !== "crema"))(
       "%s: a pool or market not the pair reverts through …AtLimit",
       async (venue) => {
         const t = TEMPLATES.find((x) => x.venue === venue)!;
@@ -1425,23 +1452,16 @@ describeSvm("@sauce/router's Solana arm at a pool's own limit", () => {
       },
       120_000,
     );
-
-    // Crema refuses a tick array its map does not mark: a slot names fewer by the System program.
-    it("Crema: a slot of one tick array passes one", async () => {
-      const t = served("crema-sol-usdc", "bToA");
-      const w = ways(t, amountOf(pairOf(pool(t.pool), t.direction)[0]));
-      const all = succeeded(await w.viaAtLimit());
-      const one = succeeded(await w.viaAtLimit({ slot: [...w.slot.slice(0, 7), SYSTEM, SYSTEM] }));
-      expect(one.cpi!.accounts).toEqual(all.cpi!.accounts.slice(0, 12));
-      expect([one.paid, one.received]).toEqual([all.paid, all.received]);
-    }, 120_000);
   });
 
   // The served, window-bounded swap with far more than the window holds: the pool walks to its
   // window's edge and stops there, every way alike, and the compute grows with the ticks crossed.
   describe("past the window: each way stops at the pool's own limit", () => {
     const bounded = TEMPLATES.filter(
-      (t) => t.builder === "buildBakedCpiSwap" && VENUE[t.venue]!.tick !== undefined,
+      (t) =>
+        t.builder === "buildBakedCpiSwap" &&
+        VENUE[t.venue]!.tick !== undefined &&
+        t.venue !== "crema",
     );
     it.each(bounded.map((t) => [`${t.pool} ${t.direction}`, t] as const))(
       "%s",

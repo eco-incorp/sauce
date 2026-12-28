@@ -180,6 +180,7 @@
 import { address, getAddressDecoder, getAddressEncoder } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { memoizedFindAssociatedTokenPda, memoizedGetProgramDerivedAddress } from "../pda-memo.js";
@@ -238,7 +239,7 @@ export async function fetchVoltrConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<VoltrPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "voltr", pool, VOLTR_PROGRAM_ID));
   const raw = await load(pool);
   if (raw === null) throw new Error(`${SLUG}: vault account ${pool} not found`);
   if (raw.length < VAULT_MIN_LEN) {

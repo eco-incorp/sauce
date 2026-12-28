@@ -22,6 +22,7 @@ import type { Address } from "@solana/kit";
 import { ceilDiv, readUintLE } from "../math.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   AccountBytesMap,
   OwnedAccountLoader,
@@ -181,7 +182,9 @@ export const raydiumCpSwap = {
     owned: OwnedAccountLoader,
     pool: Address,
   ): Promise<RaydiumCpSwapPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(
+      poolOwnedBy(owned, "raydium-cp-swap", pool, address(PROGRAM_ID)),
+    );
     const codec = getAddressCodec();
     const pubkey = (data: Uint8Array, offset: number): Address =>
       codec.decode(data.subarray(offset, offset + 32));
