@@ -24,8 +24,9 @@
  * there fails that account's load() alone, exactly like a single-account
  * loader that verifies owners. NOTE: nothing currently passes `expectOwner` —
  * `quoteSvmRoute`/`svmRoute` do not wire owner expectations, contrary to what
- * this said. The owner is now carried on the loaded account instead, which is
- * where mint classification needs it.
+ * this said. The owner is carried on the loaded account instead: mint
+ * classification reads it, and a venue adapter checks the owner of its own pool
+ * account before decoding it (`poolOwnedBy`, venues/pool-owner.ts).
  */
 import type { Address } from "@solana/kit";
 import { base64Bytes } from "../bytes.js";

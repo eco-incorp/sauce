@@ -11,7 +11,7 @@ import type { Address } from "@solana/kit";
 import { kipseli } from "../../../src/svm/venues/kipseli/index.js";
 import type { OwnedAccountLoader } from "../../../src/svm/index.js";
 import { TOKEN_2022_PROGRAM_ID } from "../../../src/svm/token-program.js";
-import { ownedByShape } from "../fixtures.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 import { makeT22Mint, makeLegacyMint } from "../fixtures/token-2022/synth.js";
 
 const POOL = address("89dvMturcS87kYgrwyeWqqsaFZUi5dQQpBHs6pvfUu3v");
@@ -35,11 +35,15 @@ function synthPool(): Uint8Array {
 
 function loaderWith(mintBytes: Record<string, Uint8Array>): OwnedAccountLoader {
   const pool = synthPool();
-  return ownedByShape(async (addr: Address) => {
-    if (addr === POOL) return new Uint8Array(pool);
-    const m = mintBytes[addr as string];
-    return m === undefined ? null : new Uint8Array(m);
-  });
+  return ownedPool(
+    ownedByShape(async (addr: Address) => {
+      if (addr === POOL) return new Uint8Array(pool);
+      const m = mintBytes[addr as string];
+      return m === undefined ? null : new Uint8Array(m);
+    }),
+    POOL,
+    kipseli.programId,
+  );
 }
 
 describe("kipseli Token-2022 self-drop", () => {

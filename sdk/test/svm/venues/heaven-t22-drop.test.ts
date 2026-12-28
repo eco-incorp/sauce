@@ -16,7 +16,7 @@ import { getAddressCodec, getAddressDecoder } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { heaven, type HeavenPoolConfig } from "../../../src/svm/venues/heaven/index.js";
 import type { AccountLoader, OwnedAccountLoader } from "../../../src/svm/venues/types.js";
-import { ownedByShape } from "../fixtures.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 import {
   makeLegacyMint,
   makeT22Mint,
@@ -124,7 +124,11 @@ function loaderWith(
     [CHAINLINK]: chainlinkBytes(),
   };
   // Each mint owned as its bytes say, which is the program the pool records for it here.
-  return ownedByShape((async (a: string) => map[a] ?? null) as unknown as AccountLoader);
+  return ownedPool(
+    ownedByShape((async (a: string) => map[a] ?? null) as unknown as AccountLoader),
+    POOL,
+    heaven.programId,
+  );
 }
 
 describe("heaven Token-2022 handling", () => {

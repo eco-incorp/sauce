@@ -37,7 +37,7 @@ function poolBytes(): Uint8Array {
 
 function loaderWith(mint: Uint8Array | null): OwnedAccountLoader {
   return async (a) => {
-    if (a === POOL) return { data: poolBytes(), owner: SYSTEM_PROGRAM };
+    if (a === POOL) return { data: poolBytes(), owner: crema.programId };
     if (a === T22_MINT && mint !== null) return { data: mint, owner: TOKEN_2022_PROGRAM_ID };
     return null;
   };

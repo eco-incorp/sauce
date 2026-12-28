@@ -7,8 +7,11 @@
  */
 import { address, getAddressCodec } from "@solana/kit";
 import { TOKEN_2022_PROGRAM_ID, type OwnedAccountLoader } from "../../../src/svm/index.js";
-import { ownedByShape } from "../fixtures.js";
-import { fetchOneIntroSwapPoolConfig } from "../../../src/svm/venues/one-intro-swap/index.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
+import {
+  fetchOneIntroSwapPoolConfig,
+  ONE_INTRO_SWAP_PROGRAM_ID,
+} from "../../../src/svm/venues/one-intro-swap/index.js";
 import { makeT22Mint, makeLegacyMint } from "../fixtures/token-2022/synth.js";
 
 const POOL = address("DbuvwPuLvH8uy2B1sKuu18aCd2QpCvfZdfDtdRZztBd2");
@@ -33,12 +36,16 @@ function loaderWith(
   mint1Data: Uint8Array | null,
 ): OwnedAccountLoader {
   const pool = makePoolState();
-  return ownedByShape(async (addr) => {
-    if (addr === POOL) return new Uint8Array(pool);
-    if (addr === MINT0) return mint0Data === null ? null : new Uint8Array(mint0Data);
-    if (addr === MINT1) return mint1Data === null ? null : new Uint8Array(mint1Data);
-    return null;
-  });
+  return ownedPool(
+    ownedByShape(async (addr) => {
+      if (addr === POOL) return new Uint8Array(pool);
+      if (addr === MINT0) return mint0Data === null ? null : new Uint8Array(mint0Data);
+      if (addr === MINT1) return mint1Data === null ? null : new Uint8Array(mint1Data);
+      return null;
+    }),
+    POOL,
+    ONE_INTRO_SWAP_PROGRAM_ID,
+  );
 }
 
 describe("one-intro-swap Token-2022 self-drop", () => {

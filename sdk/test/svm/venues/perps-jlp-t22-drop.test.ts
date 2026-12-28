@@ -14,6 +14,7 @@ import {
   JLP_POOL_ADDRESS,
   CUSTODY_ACCOUNT_SIZE,
   custodyPda,
+  PERPS_JLP_PROGRAM_ID,
 } from "../../../src/svm/venues/perps-jlp/index.js";
 import { makeT22Mint, makeLegacyMint } from "../fixtures/token-2022/synth.js";
 
@@ -58,8 +59,20 @@ function buildPool(custodyIn: Address, custodyOut: Address): Uint8Array {
   return data;
 }
 
+/**
+ * The map's accounts, each owned as its bytes would be on chain: a custody or the pool by Perps
+ * (their bytes carry its discriminator), every other account by its token program's shape.
+ */
 function loaderFrom(map: Record<string, Uint8Array>): OwnedAccountLoader {
-  return ownedByShape(async (addr: Address) => map[addr] ?? null);
+  const shaped = ownedByShape(async (addr: Address) => map[addr] ?? null);
+  return async (addr) => {
+    const account = await shaped(addr);
+    if (account === null) return null;
+    const isPerps = [CUSTODY_DISCRIMINATOR, POOL_DISCRIMINATOR].some((discriminator) =>
+      discriminator.every((byte, i) => account.data[i] === byte),
+    );
+    return isPerps ? { data: account.data, owner: PERPS_JLP_PROGRAM_ID } : account;
+  };
 }
 
 describe("perps-jlp Token-2022 self-drop", () => {

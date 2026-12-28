@@ -89,6 +89,22 @@ export function ownedByShape(load: AccountLoader): OwnedAccountLoader {
   };
 }
 
+/**
+ * `owned` with the account at `pool` owned by `poolOwner`, the program that owns the venue's pools on
+ * chain, which fetchPoolConfig checks before it decodes the pool. The pool's data and every other
+ * account are `owned`'s.
+ */
+export function ownedPool(
+  owned: OwnedAccountLoader,
+  pool: Address,
+  poolOwner: Address,
+): OwnedAccountLoader {
+  return async (addr) => {
+    const account = await owned(addr);
+    return addr === pool && account !== null ? { data: account.data, owner: poolOwner } : account;
+  };
+}
+
 /** referenceQuote state map: base58 address → account data. */
 export function fixtureBytesMap(fixtures: AccountFixture[]): AccountBytesMap {
   const map: AccountBytesMap = {};

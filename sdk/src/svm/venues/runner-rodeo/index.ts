@@ -118,6 +118,7 @@ import { readUintLE } from "../math.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 import { classifyMintProgram } from "../../token-program.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig } from "../types.js";
 
 const SLUG = "runner-rodeo" as const;
@@ -253,7 +254,9 @@ export const runnerRodeo = {
   kind: "constant-product" as const,
   programId: RUNNER_RODEO_PROGRAM_ID,
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<RunnerRodeoPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(
+      poolOwnedBy(owned, "runner-rodeo", pool, RUNNER_RODEO_PROGRAM_ID),
+    );
     const psData = await loadAccount(load, pool, "pool state");
     if (!hasDiscriminator(psData, POOL_STATE_DISCRIMINATOR)) {
       throw new Error(

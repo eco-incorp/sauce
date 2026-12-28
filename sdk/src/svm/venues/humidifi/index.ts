@@ -106,6 +106,7 @@
 import { address } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 
 const SLUG = "humidifi";
@@ -231,7 +232,7 @@ export async function fetchHumidifiConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<HumidiFiPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "humidifi", pool, HUMIDIFI_PROGRAM_ID));
   const entry = HUMIDIFI_POOL_REGISTRY[pool as unknown as string];
   if (entry === undefined) {
     throw new Error(

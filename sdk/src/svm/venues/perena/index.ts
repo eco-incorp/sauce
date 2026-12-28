@@ -141,6 +141,7 @@ import { address, getAddressDecoder } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   AccountBytesMap,
   OwnedAccountLoader,
@@ -334,7 +335,7 @@ async function fetchPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<PerenaPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "perena", pool, PERENA_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG} pool ${pool} account not found`);
   if (data.length !== STABLE_POOL_ACCOUNT_SIZE) {

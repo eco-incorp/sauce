@@ -71,6 +71,7 @@ import { getAddressCodec, getAddressEncoder } from "@solana/kit";
 import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import type { Address } from "@solana/kit";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   OwnedAccountLoader,
   PoolConfig,
@@ -264,7 +265,7 @@ export const deriverse = {
    * drained obric-v2/raydium pool.
    */
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<DeriversePoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "deriverse", pool, DERIVERSE_PROGRAM_ID));
     const data = await load(pool);
     if (data === null) throw new Error(`${SLUG} pool ${pool} account not found`);
     if (data.length < INSTR_ACCOUNT_HEADER_MIN_SIZE) {

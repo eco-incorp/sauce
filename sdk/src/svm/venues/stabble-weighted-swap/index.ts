@@ -43,6 +43,7 @@ import {
   type StabbleTokenScale,
 } from "../stabble-common.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   AccountBytesMap,
   OwnedAccountLoader,
@@ -102,7 +103,9 @@ export const stabbleWeightedSwap: SvmVenueAdapter = {
     owned: OwnedAccountLoader,
     pool: Address,
   ): Promise<StabbleWeightedSwapPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(
+      poolOwnedBy(owned, "stabble-weighted-swap", pool, WEIGHTED_SWAP_PROGRAM_ID),
+    );
     const data = await load(pool);
     const common = decodeStabblePoolCommon(
       pool,

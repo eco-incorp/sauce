@@ -122,6 +122,7 @@ import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { assertOracleExponent } from "../oracle-exponent.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 
 export const CARROT_PROGRAM_ID = address("CarrotwivhMpDnm27EHmRLeQ683Z1PufuqEmBZvD282s");
@@ -278,7 +279,7 @@ async function fetchCarrotPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<CarrotPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "carrot", pool, CARROT_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`carrot vault ${pool} account not found`);
   if (data.length < ASSET_FIRST_OFFSET)

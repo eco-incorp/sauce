@@ -198,6 +198,7 @@ import { address, getAddressCodec, getAddressEncoder } from "@solana/kit";
 import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import type { Address } from "@solana/kit";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig, VenueAccount } from "../types.js";
 import { readUintLE } from "../math.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
@@ -313,7 +314,7 @@ async function fetchPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<KipseliPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "kipseli", pool, KIPSELI_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG} pool ${pool} not found`);
   if (!POOL_ACCOUNT_SIZES.has(data.length)) {

@@ -104,6 +104,7 @@ import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import { getEpochFee, parseMintExtensions } from "../../token-extensions.js";
 
 const SLUG = "gamma";
@@ -161,7 +162,7 @@ export async function fetchGammaPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<GammaPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "gamma", pool, GAMMA_PROGRAM_ID));
   const codec = getAddressCodec();
   const pubkey = (data: Uint8Array, offset: number): Address =>
     codec.decode(data.subarray(offset, offset + 32)) as Address;

@@ -162,6 +162,7 @@ import type { Address } from "@solana/kit";
 import { getAddressCodec } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -277,7 +278,7 @@ export async function fetchTaurusFiConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<TaurusFiPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "taurusfi", pool, TAURUSFI_PROGRAM_ID));
   const entry = TAURUSFI_POOL_REGISTRY[pool as unknown as string];
   if (entry === undefined) {
     throw new Error(

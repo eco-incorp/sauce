@@ -151,6 +151,7 @@ import type { Address } from "@solana/kit";
 import { hexString } from "../../../bytes.js";
 import type { OwnedAccountLoader, PoolConfig, VenueAccount } from "../types.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import { BINARYFI_ASSET_FLOOR_RATES } from "./asset-configs.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -232,7 +233,7 @@ export const binaryfi = {
    * the same way, per this file's module header.
    */
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<BinaryFiPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "binaryfi", pool, BINARYFI_PROGRAM_ID));
     const data = await load(pool);
     if (data === null) throw new Error(`binaryfi market ${pool} does not exist`);
     if (data.length !== MARKET_ACCOUNT_SIZE) {

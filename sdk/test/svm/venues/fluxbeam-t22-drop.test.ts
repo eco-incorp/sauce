@@ -15,9 +15,10 @@ import type { Address } from "@solana/kit";
 import {
   fetchFluxBeamPoolConfig,
   FLUXBEAM_POOL_SIZE,
+  FLUXBEAM_PROGRAM_ID,
 } from "../../../src/svm/venues/fluxbeam/index.js";
 import type { AccountLoader, OwnedAccountLoader } from "../../../src/svm/index.js";
-import { ownedByShape } from "../fixtures.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 import {
   makeLegacyMint,
   makeT22Mint,
@@ -91,7 +92,11 @@ function loaderWith(mintA: Uint8Array, mintB: Uint8Array, epoch = 0n): OwnedAcco
     [MINT_B]: mintB,
     [CLOCK]: clockBytes(epoch),
   };
-  return ownedByShape((async (a: string) => map[a] ?? null) as unknown as AccountLoader);
+  return ownedPool(
+    ownedByShape((async (a: string) => map[a] ?? null) as unknown as AccountLoader),
+    POOL,
+    FLUXBEAM_PROGRAM_ID,
+  );
 }
 
 describe("fluxbeam Token-2022 handling", () => {

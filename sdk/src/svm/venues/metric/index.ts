@@ -82,6 +82,7 @@ import { address, getAddressCodec } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   OwnedAccountLoader,
   PoolConfig,
@@ -263,7 +264,7 @@ export const metric = {
       priceAccount: Address,
     ) => Promise<Uint8Array>,
   ): Promise<MetricPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "metric", pool, METRIC_PROGRAM_ID));
     const data = await load(pool);
     if (data === null) throw new Error(`${SLUG} pool ${pool} account not found`);
     if (data.length < POOL_MIN_LENGTH) {

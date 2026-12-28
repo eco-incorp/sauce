@@ -24,6 +24,7 @@ import {
   fixtureLoader,
   loadFixtures,
   ownedByShape,
+  ownedPool,
 } from "../fixtures.js";
 import {
   makeT22Mint,
@@ -72,7 +73,11 @@ function doctoredLoader(
   extra: Record<string, Uint8Array> = {},
 ): OwnedAccountLoader {
   const data = doctoredData(mutate);
-  return ownedByShape(async (addr) => (addr === POOL ? data : (extra[addr] ?? null)));
+  return ownedPool(
+    ownedByShape(async (addr) => (addr === POOL ? data : (extra[addr] ?? null))),
+    POOL,
+    meteoraDammV2.programId,
+  );
 }
 
 /** Token-2022 mint with a TransferFeeConfig extension (type 1, 108 bytes). */
@@ -126,7 +131,11 @@ describe("meteora-damm-v2 fetchPoolConfig", () => {
   });
 
   it("gates on account size", async () => {
-    const load = ownedByShape(async () => fixtureData(poolFixture).subarray(0, 1111));
+    const load = ownedPool(
+      ownedByShape(async () => fixtureData(poolFixture).subarray(0, 1111)),
+      POOL,
+      meteoraDammV2.programId,
+    );
     await expect(meteoraDammV2.fetchPoolConfig(load, POOL)).rejects.toThrow(
       `meteora-damm-v2 pool ${POOL} account data is 1111 bytes, expected 1112`,
     );
@@ -345,7 +354,11 @@ describe("meteora-damm-v2 referenceQuote", () => {
     });
     const cfg: MeteoraDammV2PoolConfig = {
       ...(await meteoraDammV2.fetchPoolConfig(
-        ownedByShape(async () => doctored),
+        ownedPool(
+          ownedByShape(async () => doctored),
+          POOL,
+          meteoraDammV2.programId,
+        ),
         POOL,
       )),
       direction: "bToA",
@@ -365,7 +378,11 @@ describe("meteora-damm-v2 referenceQuote", () => {
       writeLE(data, 120, 16, 10000n); // volatility_accumulator
     });
     const cfg = await meteoraDammV2.fetchPoolConfig(
-      ownedByShape(async () => doctored),
+      ownedPool(
+        ownedByShape(async () => doctored),
+        POOL,
+        meteoraDammV2.programId,
+      ),
       POOL,
     );
     expect(cfg.dynamicFee).toEqual({ binStep: 80n, variableFeeControl: 5000n });
@@ -382,7 +399,11 @@ describe("meteora-damm-v2 referenceQuote", () => {
       writeLE(data, 120, 16, 10000n);
     });
     const cfg = await meteoraDammV2.fetchPoolConfig(
-      ownedByShape(async () => doctored),
+      ownedPool(
+        ownedByShape(async () => doctored),
+        POOL,
+        meteoraDammV2.programId,
+      ),
       POOL,
     );
     // base + variable >> 5e8 cap (fee_version 0): out = 81566288 - 81566288/2.

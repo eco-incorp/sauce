@@ -3,11 +3,10 @@
  * mint must SELF-DROP (fetchPoolConfig throws — the SvmRoute orchestrator's
  * graceful-drop signal) instead of silently assuming legacy SPL.
  *
- * pancakeswap-clmm has no fixture of its own, but its PoolState/AmmConfig
- * layout is byte-identical to raydium-clmm's (a verbatim fork — see the venue
- * module header), and the Token-2022 mint check runs BEFORE the AmmConfig load
- * or any tick-array PDA derivation. So we drive the decode with raydium-clmm's
- * real pool + AmmConfig fixture bytes and only synthesize the mint accounts.
+ * The pool is a recorded pancakeswap-clmm pool, with the account and owner
+ * mainnet holds, so the Token-2022 mint check runs on the real layout. Only the
+ * mint the pool names as its first token is replaced by a synthetic mint, owned
+ * as its bytes would be on chain.
  */
 import { resolve } from "path";
 import { address, getAddressCodec } from "@solana/kit";
@@ -23,8 +22,8 @@ import {
   NON_TRANSFERABLE_TLV,
 } from "../fixtures/token-2022/synth.js";
 
-const FIXTURES = resolve(process.cwd(), "test/svm/fixtures/raydium-clmm");
-const POOL = address("3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv");
+const FIXTURES = resolve(process.cwd(), "test/svm/fixtures/pancakeswap-clmm");
+const POOL = address("DJNtGuBGEQiUCWE8F981M2C3ZghZt2XLD8f2sQdZ6rsZ");
 const OFF_TOKEN_MINT_0 = 73;
 
 async function mint0(load: OwnedAccountLoader): Promise<string> {

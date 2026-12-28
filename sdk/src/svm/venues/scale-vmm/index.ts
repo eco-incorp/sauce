@@ -51,6 +51,7 @@
  */
 import type { Address } from "@solana/kit";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig } from "../types.js";
 import {
   ata,
@@ -134,7 +135,7 @@ export const scaleVmm = {
   programId: SCALE_VMM_PROGRAM_ID,
 
   async fetchPoolConfig(owned: OwnedAccountLoader, pair: Address): Promise<ScaleVmmPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "scale-vmm", pair, SCALE_VMM_PROGRAM_ID));
     const data = await loadRequired(load, pair, "pair");
     if (data.length !== PAIR_SIZE) {
       throw new Error(`${SLUG} pair ${pair} data is ${data.length} bytes, expected ${PAIR_SIZE}`);

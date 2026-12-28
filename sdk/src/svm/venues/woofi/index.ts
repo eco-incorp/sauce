@@ -124,6 +124,7 @@ import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { assertOracleExponent } from "../oracle-exponent.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   AccountLoader,
   OwnedAccountLoader,
@@ -329,7 +330,7 @@ export async function fetchWoofiConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<WoofiPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "woofi", pool, WOOFI_PROGRAM_ID));
   const bundle = await decodeAmmPool(load, pool);
   const aIsQuote = bundle.tokenMintA === bundle.quoteTokenMint;
   const bIsQuote = bundle.tokenMintB === bundle.quoteTokenMint;

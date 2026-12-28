@@ -8,9 +8,9 @@
  */
 import { getAddressDecoder, getAddressEncoder } from "@solana/kit";
 import type { Address } from "@solana/kit";
-import { fetchTrendsPoolConfig } from "../../../src/svm/venues/trends/index.js";
+import { fetchTrendsPoolConfig, TRENDS_PROGRAM_ID } from "../../../src/svm/venues/trends/index.js";
 import type { AccountLoader, OwnedAccountLoader } from "../../../src/svm/index.js";
-import { ownedByShape } from "../fixtures.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 import {
   makeLegacyMint,
   makeT22Mint,
@@ -54,11 +54,15 @@ function loaderOf(entries: Array<[Address, Uint8Array]>): AccountLoader {
 
 /** The pool's accounts, each owned as its bytes would be; `mintOwner` overrides the base mint's. */
 function loaderFor(baseMint: Uint8Array, mintOwner?: Address): OwnedAccountLoader {
-  const shaped = ownedByShape(
-    loaderOf([
-      [POOL, pool()],
-      [BASE_MINT, baseMint],
-    ]),
+  const shaped = ownedPool(
+    ownedByShape(
+      loaderOf([
+        [POOL, pool()],
+        [BASE_MINT, baseMint],
+      ]),
+    ),
+    POOL,
+    TRENDS_PROGRAM_ID,
   );
   if (mintOwner === undefined) return shaped;
   return async (a) =>

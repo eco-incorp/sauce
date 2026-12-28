@@ -48,10 +48,11 @@ describe("fetchPoolConfig refuses a data-only loader", () => {
 
   it("does not resolve a config from one at run time either, where types are not checked", async () => {
     // Untyped JavaScript can still pass one: it returns bytes, not `{ data, owner }`, so the pool
-    // read finds no account and the fetch fails instead of classifying a mint by size.
+    // has no owner and the owner check refuses it before its bytes are decoded, instead of
+    // classifying a mint by size.
     const untyped = dataOnly as unknown as OwnedAccountLoader;
     await expect(woofi.fetchPoolConfig(untyped, POOL)).rejects.toThrow(
-      `woofi pool ${POOL} account not found`,
+      `woofi pool ${POOL} is owned by`,
     );
   });
 });

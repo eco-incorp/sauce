@@ -3,13 +3,11 @@
  * mint must SELF-DROP (fetchPoolConfig throws — the SvmRoute orchestrator's
  * graceful-drop signal) instead of silently assuming legacy SPL.
  *
- * stabble-clmm has no fixture of its own, but its PoolState/AmmConfig layout is
- * byte-identical to raydium-clmm's (a verbatim fork — see the venue module
- * header), and the Token-2022 mint check runs BEFORE the AmmConfig load or any
- * tick-array PDA derivation. So we drive the decode with raydium-clmm's real
- * pool + AmmConfig fixture bytes and only synthesize the mint accounts. The
- * mint is classified by its OWNER: an extensionless Token-2022 mint is 82
- * bytes, byte for byte a legacy one.
+ * The pool is a recorded stabble-clmm pool, with the account and owner mainnet
+ * holds, so the Token-2022 mint check runs on the real layout. Only the mint
+ * the pool names as its first token is replaced by a synthetic mint, owned as
+ * its bytes would be on chain: an extensionless Token-2022 mint is 82 bytes,
+ * byte for byte a legacy one.
  */
 import { resolve } from "path";
 import { address, getAddressCodec } from "@solana/kit";
@@ -28,8 +26,8 @@ import {
   NON_TRANSFERABLE_TLV,
 } from "../fixtures/token-2022/synth.js";
 
-const FIXTURES = resolve(process.cwd(), "test/svm/fixtures/raydium-clmm");
-const POOL = address("3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv");
+const FIXTURES = resolve(process.cwd(), "test/svm/fixtures/stabble-clmm");
+const POOL = address("9Mw8ESnvHZFoKnEGnjvLzjWivugW7ipYvVAhBu2hSA6x");
 const OFF_TOKEN_MINT_0 = 73;
 
 async function mint0(load: OwnedAccountLoader): Promise<string> {

@@ -121,6 +121,7 @@ import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -177,7 +178,9 @@ export async function fetchHeliumTreasuryPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<HeliumTreasuryPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(
+    poolOwnedBy(owned, "helium-treasury", pool, HELIUM_TREASURY_PROGRAM_ID),
+  );
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG} treasury management ${pool} does not exist`);
   if (data.length !== MGMT_ACCOUNT_SIZE) {

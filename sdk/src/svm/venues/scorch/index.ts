@@ -80,6 +80,7 @@
 import { address } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig, VenueAccount } from "../types.js";
 import { SCORCH_ASSET_CONFIGS } from "./asset-configs.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
@@ -165,7 +166,7 @@ export const scorch = {
    * pool from discovery, per the venue-robustness convention.
    */
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<ScorchPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "scorch", pool, SCORCH_CORE_PROGRAM_ID));
     const data = await load(pool);
     if (data === null) throw new Error(`scorch pool ${pool} does not exist`);
     if (data.length !== PAIR_CONFIG_SIZE) {

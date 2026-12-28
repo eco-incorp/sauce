@@ -88,6 +88,7 @@ import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -167,7 +168,9 @@ export async function fetchOneIntroSwapPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<OneIntroSwapPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(
+    poolOwnedBy(owned, "one-intro-swap", pool, ONE_INTRO_SWAP_PROGRAM_ID),
+  );
   const data = await load(pool);
   if (data === null) throw new Error(`one-intro-swap PoolState ${pool} not found`);
   if (data.length !== POOL_STATE_SIZE) {

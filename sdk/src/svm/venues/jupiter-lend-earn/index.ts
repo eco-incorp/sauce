@@ -157,6 +157,7 @@ import type { Address } from "@solana/kit";
 import { utf8Bytes } from "../../../bytes.js";
 import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -199,7 +200,9 @@ async function fetchJupiterLendEarnConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<JupiterLendEarnPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(
+    poolOwnedBy(owned, "jupiter-lend-earn", pool, JUPITER_LEND_EARN_PROGRAM_ID),
+  );
   const data = await load(pool);
   if (data === null) throw new Error(`jupiter-lend-earn Lending ${pool} account not found`);
   if (data.length !== LENDING_ACCOUNT_SIZE) {

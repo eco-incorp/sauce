@@ -96,6 +96,7 @@
 import { address, getAddressCodec } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 
 const SLUG = "solfi-v1";
@@ -169,7 +170,7 @@ export async function fetchSolfiV1Config(
   pool: Address,
   direction: 0 | 1 = 0,
 ): Promise<SolfiV1PoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "solfi-v1", pool, SOLFI_V1_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG}: pool ${pool} account not found`);
   if (data.length !== POOL_ACCOUNT_SIZE) {

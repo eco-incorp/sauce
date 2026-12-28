@@ -59,7 +59,7 @@ import {
   pairArrayIndexes as sarosPairArrayIndexes,
 } from "../../src/svm/venues/saros-dlmm/index.js";
 import type { OwnedAccountLoader } from "../../src/svm/index.js";
-import { fixtureLoader, loadFixtures } from "./fixtures.js";
+import { fixtureLoader, loadFixtures, ownedPool } from "./fixtures.js";
 
 const RAYDIUM_FIXTURES = resolve(process.cwd(), "test/svm/fixtures/raydium-clmm");
 const RAYDIUM_POOL = address("3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv");
@@ -207,15 +207,18 @@ describe("PDA-derivation memo", () => {
     });
 
     it("pancakeswap-clmm (raydium-clmm-shaped fork) wired through fetchPoolConfig never aliases raydium-clmm's own derivation", async () => {
-      // pancakeswap-clmm has no fixture of its own; its PoolState layout is
-      // byte-identical to raydium-clmm's (a verbatim Anchor fork), so this
-      // reads the SAME real account bytes through BOTH families' fetchPoolConfig
-      // — same live tick/spacing, but each family derives under its OWN
-      // program id, exercising the exact shared-shape/distinct-program
-      // scenario the memo key must never collide on.
+      // pancakeswap-clmm's PoolState layout is byte-identical to raydium-clmm's (a
+      // verbatim Anchor fork), so this reads the SAME real account bytes through BOTH
+      // families' fetchPoolConfig — same live tick/spacing, but each family derives under
+      // its OWN program id, exercising the exact shared-shape/distinct-program scenario the
+      // memo key must never collide on. The pool is owned as pancakeswap-clmm's account
+      // here, because that is the owner its fetch checks.
       const load = fixtureLoader(loadFixtures(RAYDIUM_FIXTURES));
       const raydiumConfig = await raydiumClmm.fetchPoolConfig(load, RAYDIUM_POOL);
-      const pancakeConfig = await pancakeswapClmm.fetchPoolConfig(load, RAYDIUM_POOL);
+      const pancakeConfig = await pancakeswapClmm.fetchPoolConfig(
+        ownedPool(load, RAYDIUM_POOL, PANCAKESWAP_CLMM_PROGRAM_ID),
+        RAYDIUM_POOL,
+      );
 
       expect(pancakeConfig.tickCurrentIndex).toBe(raydiumConfig.tickCurrentIndex);
       expect(pancakeConfig.tickSpacing).toBe(raydiumConfig.tickSpacing);

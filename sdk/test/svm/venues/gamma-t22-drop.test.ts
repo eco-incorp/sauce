@@ -14,9 +14,9 @@
  */
 import { getAddressCodec, getAddressDecoder } from "@solana/kit";
 import type { Address } from "@solana/kit";
-import { fetchGammaPoolConfig } from "../../../src/svm/venues/gamma/index.js";
+import { fetchGammaPoolConfig, GAMMA_PROGRAM_ID } from "../../../src/svm/venues/gamma/index.js";
 import type { AccountLoader, OwnedAccountLoader } from "../../../src/svm/index.js";
-import { ownedByShape } from "../fixtures.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 import {
   makeLegacyMint,
   makeT22Mint,
@@ -113,7 +113,11 @@ function loaderWith(o: Opts): OwnedAccountLoader {
     [MINT1]: o.mint1 ?? makeLegacyMint(),
     [CLOCK]: clockBytes(o.epoch ?? 0n),
   };
-  return ownedByShape((async (a: string) => map[a] ?? null) as unknown as AccountLoader);
+  return ownedPool(
+    ownedByShape((async (a: string) => map[a] ?? null) as unknown as AccountLoader),
+    POOL,
+    GAMMA_PROGRAM_ID,
+  );
 }
 
 describe("gamma Token-2022 handling", () => {

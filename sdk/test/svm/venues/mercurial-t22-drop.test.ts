@@ -12,7 +12,7 @@ import {
 } from "../../../src/svm/venues/mercurial/index.js";
 import type { OwnedAccountLoader } from "../../../src/svm/index.js";
 import { TOKEN_2022_PROGRAM_ID } from "../../../src/svm/token-program.js";
-import { ownedByShape } from "../fixtures.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 import { makeLegacyMint, makeT22Mint, NON_TRANSFERABLE_TLV } from "../fixtures/token-2022/synth.js";
 
 const enc = getAddressEncoder();
@@ -72,10 +72,14 @@ function buildVault(mint: Address, owner: Address): Uint8Array {
 
 function loaderOf(entries: Array<[Address, Uint8Array]>): OwnedAccountLoader {
   const map = new Map(entries.map(([a, d]) => [a as string, d]));
-  return ownedByShape(async (addr) => {
-    const d = map.get(addr as string);
-    return d === undefined ? null : new Uint8Array(d);
-  });
+  return ownedPool(
+    ownedByShape(async (addr) => {
+      const d = map.get(addr as string);
+      return d === undefined ? null : new Uint8Array(d);
+    }),
+    POOL,
+    MERCURIAL_PROGRAM_ID,
+  );
 }
 
 describe("mercurial Token-2022 self-drop", () => {

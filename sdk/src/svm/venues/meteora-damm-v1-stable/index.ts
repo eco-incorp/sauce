@@ -31,6 +31,7 @@ import type { Address } from "@solana/kit";
 import { hexString } from "../../../bytes.js";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   AccountBytesMap,
   AccountLoader,
@@ -252,7 +253,7 @@ export const meteoraDammV1Stable: SvmVenueAdapter = {
     owned: OwnedAccountLoader,
     pool: Address,
   ): Promise<MeteoraDammV1StablePoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "meteora-damm-v1-stable", pool, PROGRAM_ID));
     const data = await load(pool);
     if (data === null) throw new Error(`${SLUG} pool account ${pool} not found`);
     if (data.length < POOL_MIN_LENGTH) {

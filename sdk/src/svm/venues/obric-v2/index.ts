@@ -41,6 +41,7 @@ import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { assertOracleExponent } from "../oracle-exponent.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   OwnedAccountLoader,
   PoolConfig,
@@ -266,7 +267,7 @@ export const obricV2 = {
    * is not the documented Pyth-v2 relay (Doves/Minimox — P-B, unpinned layout).
    */
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<ObricV2PoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "obric-v2", pool, OBRIC_V2_PROGRAM_ID));
     const data = await load(pool);
     if (data === null) throw new Error(`obric-v2 pool ${pool} account not found`);
     const d = decodePool(pool, data);
