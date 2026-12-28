@@ -107,6 +107,10 @@
  *   exponent -9); the edge at one tolerance is measured inside (paid), and one raw unit past it
  *   is measured refused, on both sides.
  *
+ *   The confidence is compared as the program floors it: floor(conf * 1e9 / price) <= tolerance, which is
+ *   conf * 1e9 < (tolerance + 1) * price with no division. Measured on both legs at raw price 100049293
+ *   (confidence 150074 pays, 150075 is refused) and at 99999300 (149999 pays, 150000 is refused).
+ *
  *   The par band and the confidence tolerance are checked with the LIVE price and conf words (read
  *   every trade) and a `priceScale` (= 10^(9-|exponent|)) BAKED at prepare time from the feed's
  *   exponent (a Pyth exponent is metadata that essentially never changes trade-to-trade — the same
@@ -432,7 +436,8 @@ export function hyloGate(cfg: PoolConfig, now: bigint): void {
   }
   if (c.priceRawAtFetch <= 0n)
     throw new SvmHyloDriftError(`${SLUG}: USDC/USD oracle price is non-positive`);
-  if (c.confRawAtFetch * N9_ONE > c.confToleranceBitsAtFetch * c.priceRawAtFetch) {
+  // The program floors conf * 1e9 / price against the tolerance, so the refusal starts at (tolerance + 1) * price.
+  if (c.confRawAtFetch * N9_ONE >= (c.confToleranceBitsAtFetch + 1n) * c.priceRawAtFetch) {
     throw new SvmHyloDriftError(`${SLUG}: USDC/USD oracle confidence exceeds tolerance`);
   }
   if (
@@ -472,7 +477,7 @@ export interface HyloLiveState extends HyloMintState {
   redeemFeeExpByte: number;
   parToleranceBits: bigint; // N9, the par band's half-width
   parToleranceExpByte: number;
-  confToleranceBits: bigint; // N9, the oracle's confidence tolerance (conf * 1e9 <= tolerance * price)
+  confToleranceBits: bigint; // N9, the oracle's confidence tolerance (conf * 1e9 < (tolerance + 1) * price)
   confToleranceExpByte: number;
   /** The hyUSD mint's total supply, N6 — the redeem's clamp on what it may pay out. */
   stablecoinMintSupply: bigint;
@@ -534,8 +539,10 @@ function parAndConfidenceOk(live: HyloLiveState, priceScale: bigint): boolean {
   const priceN9 = live.priceRaw * priceScale;
   const distance = priceN9 > N9_ONE ? priceN9 - N9_ONE : N9_ONE - priceN9;
   if (distance > live.parToleranceBits) return false;
-  // The oracle's confidence must stay within its tolerance (measured: confRaw 149969 refused, 149968 paid).
-  return live.confRaw * N9_ONE <= live.confToleranceBits * live.priceRaw;
+  // The program floors conf * 1e9 / price before it compares with the tolerance. Measured on both legs:
+  // raw price 100049293 pays confidence 150074 and refuses 150075; 99999300 pays 149999 and refuses 150000.
+  // So the confidence is inside exactly when conf * 1e9 < (tolerance + 1) * price, with no division.
+  return live.confRaw * N9_ONE < (live.confToleranceBits + 1n) * live.priceRaw;
 }
 
 /** TS mirror of the emitted mint (aToB) fragment: the input less the mint fee, paid at par. The price
@@ -714,7 +721,7 @@ function arithmeticLines(
     `  if (${tmp}priceN9 > 1000000000) { ${tmp}dist = ${tmp}priceN9 - 1000000000; }`,
     `  if (${tmp}priceN9 <= 1000000000) { ${tmp}dist = 1000000000 - ${tmp}priceN9; }`,
   ];
-  const inBand = `${p}parExp == ${PAR_TOLERANCE_EXP_BYTE} && ${p}confTolExp == ${CONF_TOLERANCE_EXP_BYTE} && ${tmp}dist <= ${p}parBits && ${p}conf * 1000000000 <= ${p}confTol * ${p}price`;
+  const inBand = `${p}parExp == ${PAR_TOLERANCE_EXP_BYTE} && ${p}confTolExp == ${CONF_TOLERANCE_EXP_BYTE} && ${tmp}dist <= ${p}parBits && ${p}conf * 1000000000 < (${p}confTol + 1) * ${p}price`;
   if (c.direction === "aToB") {
     return [
       ...band,

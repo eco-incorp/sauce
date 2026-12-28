@@ -8,6 +8,7 @@
 import { resolve } from "node:path";
 import {
   hylo,
+  hyloGate,
   hyloMintOut,
   hyloRedeemCapacity,
   hyloRedeemOut,
@@ -223,12 +224,26 @@ describe("hylo redeem against the live pair (slot 486821645)", () => {
 
   it("refuses the redeem when the oracle's confidence exceeds its tolerance, at the measured edge", async () => {
     // Measured on the program: confRaw 149968 paid, 149969 refused (13011). The rule is
-    // conf * 1e9 <= tolerance * price, with the tolerance 1500000 and the price raw 99979000.
+    // conf * 1e9 < (tolerance + 1) * price, with the tolerance 1500000 and the price raw 99979000.
     const cfg = await redeemCfg();
     const withConf = (confRaw: bigint): AccountBytesMap =>
       withU64(withRoomyLiquidity(base, 400_000_000_000n), USDC_USD_PYTH_FEED, PYTH_CONF, confRaw);
     expect(hylo.referenceQuote(cfg, withConf(149_968n), 1_000_000n, 0n)).toBe(998_000n);
     expect(hylo.referenceQuote(cfg, withConf(149_969n), 1_000_000n, 0n)).toBe(0n);
+  });
+
+  it("gates the oracle's confidence as the program floors it, one unit each side at two prices", async () => {
+    // Measured on both legs: at raw price 100049293 confidence 150074 pays and 150075 is refused; at
+    // 99999300, 149999 pays and 150000 is refused. The gate refuses from conf * 1e9 >= (tolerance + 1) * price.
+    const cfg = await redeemCfg();
+    const gated = (confRaw: bigint, priceRaw: bigint) => {
+      const at: HyloPoolConfig = { ...cfg, confRawAtFetch: confRaw, priceRawAtFetch: priceRaw };
+      return () => hyloGate(at, at.publishTimeAtFetch);
+    };
+    expect(gated(150_074n, 100_049_293n)).not.toThrow();
+    expect(gated(150_075n, 100_049_293n)).toThrow("confidence exceeds tolerance");
+    expect(gated(149_999n, 99_999_300n)).not.toThrow();
+    expect(gated(150_000n, 99_999_300n)).toThrow("confidence exceeds tolerance");
   });
 
   it("quotes zero above the capacity, so a route never selects a redeem the program would revert", async () => {

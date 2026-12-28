@@ -267,6 +267,34 @@ const REDEEM_CASES: Case[] = [
     capacity: 50_100_200_401n,
     program: { refuses: "BurnUnderflow" },
   },
+  {
+    label: "redeem, price 1.00049293, confidence 150074: pays, the rounding decides",
+    state: { price: 100_049_293n, conf: 150_074n },
+    amountIn: 1_000_000_000n,
+    capacity: REDEEM_CAPACITY,
+    program: { pays: 998_000_000n },
+  },
+  {
+    label: "redeem, price 1.00049293, confidence 150075, one past the rounding: refused",
+    state: { price: 100_049_293n, conf: 150_075n },
+    amountIn: 1_000_000_000n,
+    capacity: 0n,
+    program: { refuses: "PythOracleConfidence" },
+  },
+  {
+    label: "redeem, price 0.99999930, confidence 149999: pays, the rounding decides",
+    state: { price: 99_999_300n, conf: 149_999n },
+    amountIn: 1_000_000_000n,
+    capacity: REDEEM_CAPACITY,
+    program: { pays: 998_000_000n },
+  },
+  {
+    label: "redeem, price 0.99999930, confidence 150000, one past the rounding: refused",
+    state: { price: 99_999_300n, conf: 150_000n },
+    amountIn: 1_000_000_000n,
+    capacity: 0n,
+    program: { refuses: "PythOracleConfidence" },
+  },
 ];
 
 /**
@@ -512,6 +540,34 @@ const MINT_CASES: Case[] = [
     amountIn: 1_000_000_002n,
     capacity: 1_000_000_001n,
     program: { refuses: "Overflow" },
+  },
+  {
+    label: "mint, price 1.00049293, confidence 150074, 50 bps: pays 995,000, the rounding decides",
+    state: { price: 100_049_293n, conf: 150_074n, mintFee: 50n },
+    amountIn: 1_000_000n,
+    capacity: U64_MAX,
+    program: { pays: 995_000n },
+  },
+  {
+    label: "mint, price 1.00049293, confidence 150075, one past the rounding: refused",
+    state: { price: 100_049_293n, conf: 150_075n, mintFee: 50n },
+    amountIn: 1_000_000n,
+    capacity: 0n,
+    program: { refuses: "PythOracleConfidence" },
+  },
+  {
+    label: "mint, price 0.99999930, confidence 149999, pays par: the rounding decides",
+    state: { price: 99_999_300n, conf: 149_999n },
+    amountIn: 1_000_000_000n,
+    capacity: U64_MAX - HUGE,
+    program: { pays: 1_000_000_000n },
+  },
+  {
+    label: "mint, price 0.99999930, confidence 150000, one past the rounding: refused",
+    state: { price: 99_999_300n, conf: 150_000n },
+    amountIn: 1_000_000_000n,
+    capacity: 0n,
+    program: { refuses: "PythOracleConfidence" },
   },
 ];
 
