@@ -338,11 +338,6 @@
     },
     {
       "fixture": "svm-venue-programs",
-      "name": "crema",
-      "licence": "closed source (no public program source)"
-    },
-    {
-      "fixture": "svm-venue-programs",
       "name": "cropper",
       "licence": "unknown (no public program source found)"
     },

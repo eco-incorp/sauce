@@ -1397,6 +1397,9 @@ function renderChain(chain, support, site) {
         return `| \`${v.namespace}\` | ${v.name} | \`${v.program}\` | ${key} |`;
       }),
       "",
+      ...(chain.venues.some((v) => v.namespace === "Crema.CLMM")
+        ? ["Crema's program takes withdrawals only, so a swap at `Crema.CLMM` returns 0.", ""]
+        : []),
       ...chain.venues
         .filter((v) => !v.methods.some((method) => method.includes("priceLimit")))
         .flatMap((v) => [

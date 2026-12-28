@@ -267,8 +267,8 @@ data) is refused, as it cannot pay. LiteSVM is installed the first time it is ne
 #### Swaps and compute
 
 A program that swaps at a price through the venue namespaces (`Orca.Whirlpool.swap(…)`) has each
-pool's walk worked out before the cook. `simulate`, `run` and `tx` reserve Crema's scan and budget
-the walks in rank order, starting with the pool that buys the most per compute unit. A higher-ranked
+pool's walk worked out before the cook. `simulate`, `run` and `tx` budget the walks in rank order,
+starting with the pool that buys the most per compute unit. A higher-ranked
 swap can fill where it would otherwise be skipped. A pool that cannot trade now or that the cook
 cannot afford is held to the skip stop. Its price coming back before the cook lands cannot make
 it trade. Other price changes can still increase the cost of a cook.

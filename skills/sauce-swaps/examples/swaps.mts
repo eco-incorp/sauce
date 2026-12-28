@@ -161,7 +161,11 @@ const functions = solana.slice(solana.indexOf("### The functions"));
 const priced = [
   ...functions.slice(0, functions.indexOf("Every one takes")).matchAll(/`([a-z]\w+)`/g),
 ].map((m) => m[1]!);
-check(priced.length === 9, "the skill names nine venues' functions");
+check(priced.length === 8, "the skill names eight venues' functions");
+check(
+  solana.replace(/\s+/g, " ").includes("Crema's program takes withdrawals only"),
+  "the skill says a swap at Crema returns 0",
+);
 const atLimit = [
   ...priced.map((name) => `${name}AtLimit`),
   "invariantAtLimit",
@@ -236,10 +240,16 @@ const venues = [...listed.matchAll(/`([a-z]\w+)`/g)].map((m) => m[1]!);
 const instructionOnly = [...exact.matchAll(/`(\w+(?:Cpi|Data))`/g)]
   .map((m) => m[1]!)
   .filter((name) => !name.startsWith("raydiumCpSwap"));
+// Crema's functions stay exported, so a program naming them compiles, though no swap there trades.
+const crema = new Set(["crema", "cremaStopped", "cremaAtLimit", "cremaCpi", "cremaData"]);
 check(
-  svmExports
+  [...crema].every((name) => svmExports.some((m) => m[1] === name)),
+  "the SVM arm still exports Crema's functions",
+);
+const exactInput = svmExports.filter((m) => !limit.has(m[1]!) && !crema.has(m[1]!));
+check(
+  exactInput
     .map((m) => m[1]!)
-    .filter((name) => !limit.has(name))
     .sort()
     .join() ===
     [...venues.flatMap((v) => [v, `${v}Cpi`, `${v}Data`]), ...instructionOnly].sort().join(),
@@ -252,7 +262,7 @@ check(
     exact.includes("raydiumCpSwapData(amountIn, minOut): bytes"),
   "the skill gives the exact-input forms' arguments",
 );
-for (const [, name, args] of svmExports.filter((m) => !limit.has(m[1]!)))
+for (const [, name, args] of exactInput)
   check(
     name!.endsWith("Data")
       ? /^amountIn\b/.test(argsOf(args!))

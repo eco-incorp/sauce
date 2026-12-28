@@ -188,8 +188,8 @@ A held or skipped pool's swap is compiled to its Stopped form, its `stop` a tigh
 the command finds with the router's own arithmetic, and the start bound three tick-spacing
 positions past the pool's price then.
 
-On Raydium's code and Crema a swap at a price stops where the furthest tick array its slot gives
-begins, since past that array's last initialized tick their program fails the transaction. Where a
+On Raydium's code a swap at a price stops where the furthest tick array its slot gives
+begins, since past that array's last initialized tick its program fails the transaction. Where a
 pool's limit takes its walk past there, the command reads that array, prices the walk on to a tick
 inside its last initialized tick that way, and compiles the swap to its Stopped form with that tick,
 its deep tick, held or not. The Stopped form reads the tick in its array and checks it there before

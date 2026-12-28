@@ -306,13 +306,15 @@ sauce run solana-swap.sauce.ts --chain solana --keypair <keypair> \
 
 - **The namespaces** are each venue's protocol then its program: `Raydium.CLMM`,
   `Pancakeswap.CLMM`, `Byreal.CLMM`, `Stabble.CLMM`, `Orca.Whirlpool`, `Cropper.Whirlpool`,
-  `Defituna.Fusion`, `Crema.CLMM` and `Phoenix.Market`, each with one
+  `Defituna.Fusion` and `Phoenix.Market`, each with one
   `swap(pool, tokenIn, tokenOut, amountIn, priceLimit, minOut)`. It returns what arrived; where the
   pool cannot trade (below) it returns `0` having moved nothing, and below `minOut` the cook
-  reverts. `sauce globals --chain solana` lists them.
+  reverts. `sauce globals --chain solana` lists them, with `Crema.CLMM`: Crema's program takes
+  withdrawals only, so a swap there, by it or by `@sauce/router`'s `crema` functions, returns `0`
+  (`cremaData` and `cremaCpi`, the instruction alone, fail).
 - **`pool(tokenA, tokenB, key)` finds the pool by its key**: the pool the venue's program keeps for
-  the pair at a tick spacing (`Orca.Whirlpool`, `Cropper.Whirlpool`, `Defituna.Fusion`,
-  `Crema.CLMM`) or a fee in millionths (`Raydium.CLMM`, `Pancakeswap.CLMM`, `Byreal.CLMM`,
+  the pair at a tick spacing (`Orca.Whirlpool`, `Cropper.Whirlpool`, `Defituna.Fusion`) or a fee in
+  millionths (`Raydium.CLMM`, `Pancakeswap.CLMM`, `Byreal.CLMM`,
   `Stabble.CLMM`: 400 is 0.04%), either token first. It is written as the swap's pool, its key a
   number written out or a loop's variable over numbers written out
   (`for (const spacing of [4, 1]) { … }`, one pool per key). Where the venue keeps two configs at
@@ -341,7 +343,7 @@ sauce run solana-swap.sauce.ts --chain solana --keypair <keypair> \
   (`slot:Orca.Whirlpool(USDC,WSOL,4):USDC.vaultA`, `authority:USDC`; `pot:USDC` in a program that
   names `pot`, which makes every account it acts with the Pot's). A pool no price-limit venue owns
   is refused before the cook.
-- **What is bought lands in the Pot's own account for `tokenOut`** (Crema and Phoenix pay nowhere
+- **What is bought lands in the Pot's own account for `tokenOut`** (Phoenix pays nowhere
   else); `sauce run` creates it when it is missing, asking first or with `--yes`. Forward what
   arrived with the token methods (`WSOL.transfer(to, got)`).
 - **Choosing a pool**: `sauce pools --chain solana USDC WSOL` lists a pair's pools at each venue,
@@ -350,8 +352,8 @@ sauce run solana-swap.sauce.ts --chain solana --keypair <keypair> \
 ### The functions
 
 One function per venue whose swap stops at a price limit and leaves the rest of the input:
-`raydiumClmm`, `pancakeswapClmm`, `byreal`, `stabbleClmm`, `orcaWhirlpool`, `cropper`, `defituna`,
-`crema` and `phoenix` (an immediate-or-cancel order on its book). Every one takes the same
+`raydiumClmm`, `pancakeswapClmm`, `byreal`, `stabbleClmm`, `orcaWhirlpool`, `cropper`, `defituna`
+and `phoenix` (an immediate-or-cancel order on its book). Every one takes the same
 arguments:
 
 ```text
@@ -363,7 +365,7 @@ orcaWhirlpool(slot, trader, amountIn, priceLimit, minOut, recipient): Uint256
 | `slot`       | the pool's nine accounts, `[program, pool, config, vaultA, vaultB, extra, ticks0, ticks1, ticks2]`, the System program for any the venue does not take; `sauce pools --chain solana` prints each pool's slot for the direction paid, and `sauce-solana-distributed-swap` says what each account is per venue                                              |
 | `trader`     | `[authority, source, payMint, buyMint, tokenProgram, token2022, memo]`: the authority that signs (the Pot), the token account paid from, the two mints, the two token programs, the memo program                                                                                                                                                          |
 | `priceLimit` | the most one unit bought may cost, fee included: payToken base units per buyToken base unit, times 1e18. The function reads the pool's fee and stops where its last unit, fee paid, costs `priceLimit`, to within the rounding of the pool's sqrt price (paying its token A the last unit can cost a hair more); the rest of `amountIn` stays in `source` |
-| `recipient`  | the token account the output lands in; Crema and Phoenix pay only into the authority's own. The function returns what it gained                                                                                                                                                                                                                           |
+| `recipient`  | the token account the output lands in; Phoenix pays only into the authority's own. The function returns what it gained                                                                                                                                                                                                                                    |
 
 Each returns `0` having moved nothing for a missing slot (the System program as its pool), no
 input, a pool whose swaps are off, a paused pool or a market not open, a fee that is more than one
@@ -376,21 +378,20 @@ another venue or of none revert; only the System program itself as the pool is a
 
 A concentrated-liquidity swap walks only the tick arrays its slot gives it, and past them its
 program fails the whole transaction. So each of these holds its limit a tick inside them: Raydium's
-code and Crema's to where the furthest array that way begins (or, for the array holding the price,
+code's to where the furthest array that way begins (or, for the array holding the price,
 its last initialized tick that way), a whirlpool's to the far end of its three. A `priceLimit` past
 the window buys up to it. A limit far past every price, with a large input, can still run a deep
 pool out of the cook's compute before then: keep it tight.
 
-Each of the eight concentrated-liquidity functions has a Stopped form, the same swap with its limit
+Each of the seven concentrated-liquidity functions has a Stopped form, the same swap with its limit
 held to a `stop` as well: its low 192 bits a tighter `priceLimit` (the swap takes the lower of the
 two; `0` none), bits 192 to 223 a start bound, a tick past which the swap skips the pool (`1`
-paying the lower-key token, `2^32 - 1` paying the other, skip it whatever its price; on Crema the
-first is paying the pool's token A, whichever key it is), and on
-Raydium's code and Crema bits 224 to 255 a deep tick (`0` none): the furthest array's last
+paying the lower-key token, `2^32 - 1` paying the other, skip it whatever its price), and on
+Raydium's code bits 224 to 255 a deep tick (`0` none): the furthest array's last
 initialized tick that way, which walks the swap on into that array, to a tick inside it. The
 Stopped form reads the deep tick in its array and checks it there: one no longer initialized leaves
 the swap where it would have stopped, and a place holding another tick reverts, naming the layout
-(`deep: the tick array is not laid out as Raydium's`, or `Crema's`).
+(`deep: the tick array is not laid out as Raydium's`).
 
 ```text
 orcaWhirlpoolStopped(slot, trader, amountIn, priceLimit, minOut, recipient, stop): Uint256
@@ -404,7 +405,7 @@ them from a table measured on each venue's program with three more crossings kep
 the pool whose walk buys the most per unit its whole walk first, then the next from what is left. A
 pool the rest does not cover is compiled to the Stopped form, held short of its limit, its start
 bound three tick-spacing positions past its price then; one it cannot pay for at all is skipped. A
-walk whose limit takes it past where the furthest array begins, on Raydium's code or Crema, is
+walk whose limit takes it past where the furthest array begins, on Raydium's code, is
 compiled to the Stopped form too, with that array's deep tick, held or not.
 Where no stop binds, the program is the plain one. A swap in a loop whose count is written out
 (`for (let i = 0; i < 3; i++)`) is charged its own units for each run, and its walk once; in a loop
@@ -419,7 +420,7 @@ takes them from the table alone, so its cook can differ from the one `sauce simu
 
 Three more forms, for a program that wants less:
 
-- **At a limit in the pool's own terms**, `<venue>AtLimit`, for those nine and `invariantAtLimit`
+- **At a limit in the pool's own terms**, `<venue>AtLimit`, for those eight and `invariantAtLimit`
   and `openbookV2AtLimit`, and Manifest's book, `manifest`, which has no limit:
   `(slot, trader, amountIn, limit, minOut, recipient)`, `limit` the sqrt price the pool's swap takes
   (Phoenix's order price in ticks, OpenBook's `priceLots, orders`; `0` none, where the venue takes
@@ -540,8 +541,7 @@ against the deployed program before sending it.
 - **No price limit.** On an EVM chain a `sqrtPriceLimitX96` of `0` is none: `minOut` is then the
   only bound, and an empty pool costs a full tick walk. Set a real limit near the price.
 - **A `priceLimit` of `0` on Solana is not "none".** Paying the lower-key token of the pair (WSOL
-  before USDC: the mints in the order of their 32-byte keys; on Crema, the pool's token A, which is
-  not always the lower key; on Phoenix, the market's base) the cook
+  before USDC: the mints in the order of their 32-byte keys; on Phoenix, the market's base) the cook
   fails, dividing by zero; paying the other, the pool is skipped and the function returns `0` having
   moved nothing, which `minOut` does not catch. Give every swap at a price a real `priceLimit`, from
   `sauce pools`. Only the `…AtLimit` forms take `0` as the pool's own bound.

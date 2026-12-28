@@ -20,10 +20,7 @@ the command reads them from the pool as it builds the cook. Offsets are bytes fr
 An account a venue does not take is the System program, `11111111111111111111111111111111`, and so
 is every account of an empty slot. The concentrated-liquidity venues keep the pair in the order of
 the two mints' 32-byte keys, the lower first: paying the lower-key token pushes the price down,
-paying the other pushes it up, and the tick arrays the swap walks depend on which. Crema is the
-exception: it keeps its pair in the order the pool was created in, so its token A may be the higher
-key. Paying token A pushes its price down, paying token B pushes it up, and its price is the square
-root of token B per token A.
+paying the other pushes it up, and the tick arrays the swap walks depend on which.
 
 ## Raydium CLMM, PancakeSwap CLMM, Byreal and Stabble CLMM
 
@@ -98,32 +95,6 @@ The slot: `config` and `extra` = the System program, `vaultA`/`vaultB` = the two
 arrays as a whirlpool's, under DefiTuna's program. Its pools hold resting limit orders too, which a
 swap fills at their tick's price: within the limit, like the rest.
 
-## Crema
-
-A pool of 748 bytes and its `swap` (`Crema.CLMM.swap`, `crema`):
-
-| Read                                 | Where                             |
-| ------------------------------------ | --------------------------------- |
-| config (`clmm_config`)               | 8                                 |
-| mint A, mint B                       | 40 and 72                         |
-| vault A, vault B                     | 104 and 136                       |
-| tick spacing, fee rate (millionths)  | 168 and 172 (u16)                 |
-| liquidity, sqrt price (Q64.64), tick | 174 (u128), 190 (u128), 206 (i32) |
-| paused                               | 747; not zero means paused        |
-
-A pool keeps its pair in the order it was created in, so mint A (at 40) is the lower key on some
-pools and the higher on others: USDT/USDC keeps USDT, the higher key, as its token A. A swap follows
-the pool's own order, never the keys'.
-
-The slot: `config` = the `clmm_config`, `vaultA`/`vaultB` = the two vaults, `extra` = the tick-array
-map, the program address of `["tick_array_map", pool]`. The tick arrays: the program address of
-`["tick_array", pool, index]`, `index` a little-endian u16, each spanning 64 ticks times the
-spacing; the array holding the price and the next two **allocated** ones in the walk's direction,
-as the map's bitmap marks them (array 0 starts at tick `−443636 + (443636 mod spacing)`). Crema
-refuses an array its map does not mark, whether or not the account exists, so the slot names only
-the marked ones and the System program in each place past them. A direction whose map marks none is
-three System programs, and the swap skips the pool.
-
 ## Phoenix
 
 An order book (`Phoenix.Market.swap`, `phoenix`): a market account (its size varies with the
@@ -154,7 +125,6 @@ command derives it as it builds the cook and reads the pool there; no pool there
 | Orca Whirlpools                            | tick spacing           | `"whirlpool"`, the WhirlpoolsConfig `2LecshUwdy9xi7meFgHtFJQNSKk4KdTrcpvaB56dP2NQ`, lower, higher, the fee tier's index (u16, LE) |
 | Cropper                                    | tick spacing           | `"whirlpool"`, the WhirlpoolsConfig `2CmCWqXhw7f3jCnvJg74t4vsm62DTUbKQPWL7NX8oCpL`, lower, higher, the fee tier's index (u16, LE) |
 | DefiTuna                                   | tick spacing (u16, LE) | `"fusion_pool"`, lower, higher, key                                                                                               |
-| Crema                                      | tick spacing (u16, LE) | `"clmmpool"`, the config `2rUWTKPfLnWDsEajZymGmZAEz8XcsTdo9gzKJfhsmpox`, lower, higher, key                                       |
 | Raydium CLMM, PancakeSwap, Byreal, Stabble | fee, in millionths     | `"pool"`, the `AmmConfig` charging that fee, lower, higher                                                                        |
 
 A whirlpool's seed is its fee tier's index, at 43 of the pool: a static tier's index is its tick
@@ -175,9 +145,8 @@ there, and refuses the fee alone where both are, naming each, for the spacing to
 
 A venue's pools are its program's accounts, so `getProgramAccounts` on the venue's program finds
 them, with the pool's size and the pair at its mints' offsets as filters: for the
-concentrated-liquidity venues the lower key at the first offset and the higher at the second
-(Crema's pools keep either one first, so ask both orders), for Phoenix the base and quote in
-either order. Then read each pool's liquidity, price and fee at the
+concentrated-liquidity venues the lower key at the first offset and the higher at the second, for
+Phoenix the base and quote in either order. Then read each pool's liquidity, price and fee at the
 offsets above, drop the empty ones and those whose fee is more than one rate, and keep the deepest
 and cheapest. `sauce pools` does all of this, and gives each pool's `byKey`: how a program finds it.
 
@@ -186,11 +155,8 @@ and cheapest. `sauce pools` does all of this, and gives each pool's `byKey`: how
 | Raydium CLMM, PancakeSwap, Byreal, Stabble | 1,544 | 73         | 105         |
 | Orca Whirlpools, Cropper                   | 653   | 101        | 181         |
 | DefiTuna                                   | 423   | 11         | 43          |
-| Crema                                      | 748   | 40         | 72          |
 | Phoenix (base, quote)                      | any   | 48         | 128         |
 
 A pool's price, back in whole tokens: `(sqrtPrice ÷ 2^64)^2 × 10^(lowerDecimals − higherDecimals)`
 higher-key tokens per lower-key token. Paying the higher-key token, its price fee included is that
-divided by `1 − fee`; paying the lower-key token, `1 ÷ (price × (1 − fee))`. Crema's is in the
-pool's own order, `(sqrtPrice ÷ 2^64)^2 × 10^(decimalsA − decimalsB)` token B per token A: that
-divided by `1 − fee` paying token B, `1 ÷ (price × (1 − fee))` paying token A.
+divided by `1 − fee`; paying the lower-key token, `1 ÷ (price × (1 − fee))`.

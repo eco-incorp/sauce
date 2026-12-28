@@ -62,6 +62,7 @@ const unboundedLine = ({ label, runs, least }: NonNullable<SvmStops["unbounded"]
 export function svmStopLines(stops: SvmStops): string[] {
   if (stops.unbounded !== undefined) return [unboundedLine(stops.unbounded)];
   return stops.stops.flatMap((stop) => {
+    if (stop.venue === "Crema") return [`${stop.label} is skipped: Crema has switched off swaps`];
     if (stop.idle === true) {
       return [
         `${stop.label} is held to a skip: its price is past its limit, or it has nothing to trade ` +

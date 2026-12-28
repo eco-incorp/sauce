@@ -1414,7 +1414,8 @@ export function registerTools(server: McpServer, context: ToolContext): void {
         "(`venues`: Orca.Whirlpool.swap(pool, tokenIn, tokenOut, amountIn, priceLimit, minOut) " +
         "and eight more, the pool found by key where the venue finds pools by key " +
         "(Orca.Whirlpool.pool(USDC, WSOL, 4)), each pool's accounts derived as the cook is " +
-        "built) and the accounts a " +
+        "built; Crema's program takes withdrawals only, so Crema.CLMM's swap returns 0) and the " +
+        "accounts a " +
         "program writes where it uses them (`accounts`: Account(key), Account.pda(program, " +
         "[seeds]), Account.systemProgram, pot.owner, USDC.accountOf(holder), …), the chain names, the " +
         "defines, and the @sauce/token functions. With no filter, everything but the chain's " +
@@ -1730,12 +1731,14 @@ export function registerTools(server: McpServer, context: ToolContext): void {
         "read is at one block, `block` (the latest, or the one given): pass it to " +
         "sauce_simulate's block to simulate on the prices a priceLimit was taken from. On Solana " +
         "(tokenA paid first): every pool at Raydium CLMM, PancakeSwap CLMM, Byreal, Stabble CLMM, " +
-        "Orca Whirlpools, Cropper, DefiTuna, Crema and Phoenix (SOL naming WSOL), each with its fee, " +
+        "Orca Whirlpools, Cropper, DefiTuna and Phoenix (SOL naming WSOL), each with its fee, " +
         "liquidity, sides as above but for depth1Pct, `byKey` (how a program finds the pool by key: " +
         "Orca.Whirlpool.pool(USDC, WSOL, 4)), and `slots`: by the token paid, the nine accounts a swap " +
         "at the pool takes (program, pool, config, vaultA, vaultB, extra, ticks), unused ones the " +
         "System program, which a program given the pool as an Address argument derives itself; " +
-        "`skipped` lists the pools the distributed swap skips, with why. With pay, `chosen` and " +
+        "`skipped` lists the pools the distributed swap skips, with why, every Crema pool among " +
+        "them (Crema's program takes withdrawals only, so a swap there returns 0). With pay, " +
+        "`chosen` and " +
         "`poolArgs`: the pools a distributed swap takes, in slot order, padded with the System " +
         "program (an empty slot), ready for its args.",
       input: {

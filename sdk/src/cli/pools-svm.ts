@@ -15,7 +15,7 @@
  * lower first, but Crema keeps it in the order its pool was created in, and a Phoenix market its
  * base and quote: both are asked either way round). What a pool is skipped for is what the skill's
  * program skips it for: no liquidity at its price, swaps switched off, a fee that is not one rate, a
- * paused pool, a market not open for taking.
+ * market not open for taking, and every Crema pool, whose program takes withdrawals only.
  */
 import {
   address,
@@ -529,6 +529,8 @@ async function clmmPool(
   second: Mint,
   load: OwnedAccountLoader,
 ): Promise<Listed | { why: string }> {
+  // Crema's program takes withdrawals only, and no account says so: every pool of it is skipped.
+  if (venue.layout === "crema") return { why: "Crema has switched off swaps" };
   const layout = CLMM[venue.layout as Exclude<Layout, "phoenix" | "dlmm">];
   const liquidity = le(data, layout.liquidity, 16);
   const sqrt = le(data, layout.price, 16);
@@ -546,18 +548,14 @@ async function clmmPool(
     if (le(data, 41, 2) !== le(data, 43, 2))
       return { why: "an adaptive fee, which rises with volatility" };
     fee = le(data, 45, 2);
-  } else if (venue.layout === "defituna") {
-    fee = le(data, 143, 2);
   } else {
-    if (data[747] !== 0) return { why: "paused" };
-    fee = le(data, 172, 2);
+    fee = le(data, 143, 2);
   }
   if (liquidity === 0n || sqrt === 0n) return { why: "no liquidity at its price" };
   const key = keyOf(venue, pool, data, first, second);
   const slots: Record<string, SvmSlot> = {};
   const unfilled: Record<string, string> = {};
-  // The pool's own token A: the lower key on every venue but Crema, which keeps its pair in the
-  // order its pool was created in.
+  // The pool's own token A, the lower key.
   const tokenA = keyAt(data, layout.mintA);
   for (const pay of [first, second]) {
     try {
@@ -582,8 +580,8 @@ async function clmmPool(
 }
 
 /**
- * How a program finds `pool` by key, `<Venue>.pool(<first>, <second>, <key>)`: a whirlpool's,
- * DefiTuna's and Crema's tick spacing from its own bytes, with a whirlpool's fee tier after it where
+ * How a program finds `pool` by key, `<Venue>.pool(<first>, <second>, <key>)`: a whirlpool's and
+ * DefiTuna's tick spacing from its own bytes, with a whirlpool's fee tier after it where
  * the tier is not the spacing's static one; a Raydium-code pool's fee from its config, with the
  * config's tick spacing after it where the venue keeps another config at that fee. Only where that
  * key derives this pool; none where the SDK does not know the pool's config or fee tier.
@@ -611,9 +609,8 @@ function keyOf(
     key = le(data, 41, 2);
     if (le(data, 43, 2) !== key) refinement = le(data, 43, 2);
   } else {
-    const offset = { defituna: 139, crema: 168 }[venue.layout as string];
-    if (offset === undefined) return undefined;
-    key = le(data, offset, 2);
+    if (venue.layout !== "defituna") return undefined;
+    key = le(data, 139, 2);
   }
   if (svmPoolKeyProblem(keyed.namespace, key, refinement) !== undefined) return undefined;
   const candidates = svmPoolCandidates(keyed.namespace, first.mint, second.mint, key, refinement);

@@ -13,15 +13,10 @@
  *     small to buy one unit and a Phoenix limit too large for an order among them); the smallest
  *     input the estimate lets through delivers at least one unit;
  *   - a swap that ran below its floor reverts;
- *   - on Raydium's code and Crema, a Stopped form given a deep tick walks on into the furthest tick
- *     array its slot gives, to a tick inside it, and refuses a tick its array does not hold as read;
- *   - Crema follows its pool's own token order, not the keys': mainnet's USDT/USDC pool keeps USDT,
- *     the higher key, as its token A, and each Crema function trades it both ways, held to a limit
- *     worked out from first principles (`crema-order.ts`), sending the instruction `cremaCpi` sends,
- *     from a slot of the tick arrays the pool's map marks and no others; a slot the price has left
- *     is skipped, not failed, and a limit inside the window is what stops the swap;
- *   - what the router spends around a swap, besides the venue's program: a Crema pool that cannot
- *     trade is judged before its tick array is scanned, and costs at most `SVM_SWAP_IDLE`;
+ *   - on Raydium's code, a Stopped form given a deep tick walks on into the furthest tick array its
+ *     slot gives, to a tick inside it, and refuses a tick its array does not hold as read;
+ *   - every Crema function skips every Crema pool, either way, calling and moving nothing, with no
+ *     Crema program in the bank: its program takes withdrawals only;
  *   - a slot that is not the pair, whose program is not the venue's, or whose pool is another venue's
  *     or no venue's, is refused.
  *
@@ -53,11 +48,8 @@ import { raydiumSqrtPriceAtTick } from "../../../src/svm/venues/raydium-clmm/tic
 import {
   SVM_COOK_FIXED,
   SVM_COOK_UNITS,
-  SVM_CREMA_SWAP_FIXED,
-  SVM_HEADROOM_TICKS,
   SVM_SWAP_COSTS,
   SVM_SWAP_FIXED,
-  SVM_SWAP_IDLE,
   SVM_SWAP_PINNED,
   SVM_SWAP_UNHELD,
   SVM_SWAP_UNHELD_DLMM,
@@ -70,8 +62,6 @@ import {
   type SvmComputeStop,
   type SvmStopPool,
 } from "../../../src/svm/compute-stops.js";
-import { svmPoolSlot } from "../../../src/svm/pool-slot.js";
-import type { OwnedAccountLoader } from "../../../src/svm/venues/types.js";
 import {
   describeSvm,
   fabricateAlt,
@@ -98,7 +88,6 @@ import {
   pool,
   restoreVenues,
   SNAPSHOT,
-  Q128,
   windowBound,
   windowStop,
   SYSTEM,
@@ -117,15 +106,7 @@ import {
   freeze,
   succeeded as exactInSucceeded,
 } from "./exact-in-harness.js";
-import {
-  cremaFrame,
-  initializedTicks,
-  marginalCost,
-  markedIndices,
-  markedTicks,
-  sqrtAtCost,
-} from "./crema-order.js";
-import { routerSource, SVM_SLOT, svmProgramCalling, svmProgramCallingNothing } from "./harness.js";
+import { SVM_SLOT, svmProgramCalling, svmProgramCallingNothing } from "./harness.js";
 
 type Compiled = ReturnType<typeof compileSauceProgram>;
 
@@ -278,7 +259,7 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
       harness.pot,
       order.amountIn + KEPT,
     );
-    // The Pot's own: Crema and Phoenix pay only into the trader's account.
+    // The Pot's own: Phoenix pays only into the trader's account.
     const recipient = setTokenAccount(harness, randomAddress(), order.buy, harness.pot, 0n);
     const p = order.pool;
     const paysA = key(order.pay) < key(order.buy);
@@ -481,9 +462,10 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
     { venue: "OrcaWhirlpool", pool: "orca-whirlpool-sol-usdc", buy: WSOL, bps: 3n },
     { venue: "Cropper", pool: "cropper-sol-usdc", buy: WSOL, bps: 5n },
     { venue: "Defituna", pool: "defituna-sol-usdc", buy: WSOL, bps: 3n },
-    { venue: "Crema", pool: "crema-sol-usdc", buy: WSOL, bps: 5n },
     { venue: "Phoenix", pool: "phoenix-sol-usdc", buy: WSOL, bps: 0n },
   ];
+  /** A Crema pool, which no function trades: what the refusals check beside the venues'. */
+  const CREMA = { venue: "Crema", pool: "crema-sol-usdc", buy: WSOL, bps: 5n };
   /** The token Byreal's pool trades against USDC: the mint at its first offset. */
   const other = (p: Pool): Address =>
     getAddressCodec().decode(BYTES.get(p.pool)!.subarray(73, 105));
@@ -498,7 +480,7 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
     return { pool: p, pay: USDC, buy, amountIn: 1_000_000n * 10n ** 6n, priceLimit };
   };
 
-  it("bounds all eight pinned forms in both directions without a venue call", async () => {
+  it("bounds every trading venue's pinned form in both directions without a venue call", async () => {
     const figures = [];
     for (const entry of VENUES.filter((one) => one.venue !== "Phoenix")) {
       const forward = await orderFor(entry);
@@ -527,7 +509,7 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
         figures.push(router);
       }
     }
-    expect(figures).toHaveLength(16);
+    expect(figures).toHaveLength(14);
     expect(Math.max(...figures)).toBeLessThanOrEqual(2 * Math.min(...figures));
     holdsBound(SVM_SWAP_PINNED, figures, 1.1);
   });
@@ -695,13 +677,15 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
   // A swap walks the tick arrays its slot gives it and no further: past them each program fails the
   // whole transaction (Raydium's code `NotEnoughTickArrayAccount`, or
   // `MissingTickArrayBitmapExtensionAccount` where its lookup runs past the pool's own bitmap; the
-  // whirlpools' `TickArraySequenceInvalidIndex`; Crema's `NextTickNotFound`). A swap at a price holds
+  // whirlpools' `TickArraySequenceInvalidIndex`). A swap at a price holds
   // its limit a tick inside its window's last safe tick, so an order with a limit at three times the
   // pool's price and the input to reach it stops there, its pool's price exactly the window's bound.
   // Byreal's fixture pool runs out of compute units walking its own ticks before it reaches its
   // window with no stop (below, with the one the command works out), and stops at its window in the
-  // cell for the price's own array below. PancakeSwap's has its own cell, after this one.
-  it.each(["RaydiumClmm", "StabbleClmm", "Cropper", "Defituna", "Crema"])(
+  // cell for the price's own array below. PancakeSwap's has its own cell, after this one. The bound
+  // the limit is held to is within a millionth of the exact sqrt price a tick inside that edge, and
+  // never past it.
+  it.each(["RaydiumClmm", "StabbleClmm", "Cropper", "Defituna"])(
     "%s: a limit far past its window stops a tick inside it, where the cook used to fail",
     async (venue) => {
       const entry = VENUES.find((one) => one.venue === venue)!;
@@ -715,6 +699,19 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
       const bound = windowBound(order.pool, paysA);
       const own = ownLimit(order.pool, order.priceLimit, paysA);
       expect(paysA ? own < bound : own > bound).toBe(true);
+      // A tick inside the stop, less the part of a tick the price may lie past its own: falling
+      // toward it paying token A, rising toward it otherwise.
+      const data = BYTES.get(order.pool.pool)!;
+      const tick = i32(
+        data,
+        { "orca-whirlpool": 81, cropper: 81, defituna: 183 }[order.pool.venue as "cropper"] ?? 269,
+      );
+      const price = le(data, LAYOUT[order.pool.venue]!.price, 16);
+      const stop = windowStop(order.pool, paysA)!;
+      const edge = paysA ? stop + 1 : stop - 2;
+      const exact = (price * raydiumSqrtPriceAtTick(edge)) / raydiumSqrtPriceAtTick(tick);
+      expect(paysA ? bound >= exact : bound <= exact).toBe(true);
+      expect((paysA ? bound - exact : exact - bound) * 1_000_000n).toBeLessThan(exact);
       const outcome = succeeded(await cook(compiled(lower(venue)), order));
       expect(outcome.received).toBeGreaterThan(0n);
       expect(outcome.price).toBe(bound);
@@ -758,15 +755,11 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
   };
   /**
    * A swap's pool as the command reads it for its stop: the accounts as the cook has them, the
-   * order's edits applied, and the direction the pool's own: Crema keeps its pair in its own order,
-   * so paying its token A the price falls, whichever key that is.
+   * order's edits applied.
    */
   const poolOf = (order: Order): SvmStopPool => {
     const p = order.pool;
-    const paysA =
-      p.venue === "crema"
-        ? cremaFrame(BYTES.get(p.pool)!).tokenA === order.pay
-        : key(order.pay) < key(order.buy);
+    const paysA = key(order.pay) < key(order.buy);
     const layout = (
       {
         "raydium-clmm": "raydium",
@@ -776,7 +769,6 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
         "orca-whirlpool": "whirlpool",
         cropper: "whirlpool",
         defituna: "defituna",
-        crema: "crema",
       } as const
     )[p.venue as "byreal"];
     const edits = [...(order.edit === undefined ? [] : [order.edit]), ...(order.edits ?? [])];
@@ -883,7 +875,6 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
     ["OrcaWhirlpool", [10003n, 10030n, 10100n, 10300n]],
     ["Cropper", [10003n, 10030n, 10500n]],
     ["Defituna", [10003n, 10300n, 10500n, 11000n]],
-    ["Crema", [10003n, 10700n, 11000n, 12000n, 15000n, 20000n]],
   ] as const)(
     "%s: the cost table holds to its program",
     async (venue, multiples) => {
@@ -893,7 +884,7 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
       const paysA = key(USDC) < key(base.buy);
       const cost = SVM_SWAP_COSTS[p.program]!;
       const tickAt =
-        { "orca-whirlpool": 81, cropper: 81, defituna: 183, crema: 206 }[p.venue as "crema"] ?? 269;
+        { "orca-whirlpool": 81, cropper: 81, defituna: 183 }[p.venue as "cropper"] ?? 269;
       for (const times of multiples) {
         const order = {
           ...base,
@@ -916,7 +907,7 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
         // hundredth on Raydium's code, whose ticks may also hold limit orders the walk fills: the
         // order the pools are given in reads it.
         const gap = walk.output - outcome.received;
-        const within = p.venue === "orca-whirlpool" || p.venue === "crema" ? 1000n : 100n;
+        const within = p.venue === "orca-whirlpool" ? 1000n : 100n;
         expect((gap < 0n ? -gap : gap) * within).toBeLessThanOrEqual(walk.output);
       }
     },
@@ -962,7 +953,7 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
   // more than its stop allowed for, and a bound past every tick the walk's way (`svmSkipStop`) skips
   // it whatever its price, paying either token. Where the price has not moved past, it trades as the
   // plain swap would to the same limit.
-  it.each(["RaydiumClmm", "PancakeswapClmm", "OrcaWhirlpool", "Cropper", "Defituna", "Crema"])(
+  it.each(["RaydiumClmm", "PancakeswapClmm", "OrcaWhirlpool", "Cropper", "Defituna"])(
     "%s: the Stopped form skips for a skip stop either way, and for a price past its start bound",
     async (venue) => {
       const entry = VENUES.find((one) => one.venue === venue)!;
@@ -986,7 +977,7 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
         expect([skip.received, skip.paid, skip.returned]).toEqual([0n, 0n, 0n]);
       }
       const tickAt =
-        { "orca-whirlpool": 81, cropper: 81, defituna: 183, crema: 206 }[p.venue as "crema"] ?? 269;
+        { "orca-whirlpool": 81, cropper: 81, defituna: 183 }[p.venue as "cropper"] ?? 269;
       const tick = BigInt(i32(BYTES.get(p.pool)!, tickAt)) + (1n << 31n);
       // The price as it lies: inside the bound, and one tick past it, the way the walk goes.
       const bound = (from: bigint) => order.priceLimit | (from << 192n);
@@ -1005,36 +996,6 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
     },
     300_000,
   );
-
-  // Crema's window is wide: tick spacing 50, arrays of 3,200 ticks, its edge about 6,300 ticks from
-  // the price. The limit is held a tick inside that edge, within a millionth of its exact sqrt price
-  // and never past it.
-  it("Crema: a limit far past its wide window is held within a millionth of its edge", async () => {
-    const entry = VENUES.find((one) => one.venue === "Crema")!;
-    const base = await orderFor(entry);
-    const p = base.pool;
-    const paysA = key(USDC) < key(base.buy);
-    const data = BYTES.get(p.pool)!;
-    const tick = new DataView(data.buffer, data.byteOffset).getInt32(206, true);
-    const price = le(data, 190, 16);
-    const stop = windowStop(p, paysA)!;
-    expect(Math.abs(stop - tick)).toBeGreaterThan(6000);
-    // A tick inside the stop, less the part of a tick the price may lie past its own.
-    const exact = paysA
-      ? (price * raydiumSqrtPriceAtTick(tick)) / raydiumSqrtPriceAtTick(stop + 1)
-      : (price * raydiumSqrtPriceAtTick(stop - 2)) / raydiumSqrtPriceAtTick(tick);
-    const bound = windowBound(p, paysA);
-    expect(paysA ? bound >= exact : bound <= exact).toBe(true);
-    const gap = paysA ? bound - exact : exact - bound;
-    expect(gap * 1_000_000n).toBeLessThan(exact);
-    const order = {
-      ...base,
-      priceLimit: allIn(p, paysA) * 3n,
-      amountIn: 10_000_000_000n * 10n ** 6n,
-    };
-    const outcome = succeeded(await cook(compiled(lower("Crema")), order));
-    expect(outcome.price).toBe(bound);
-  }, 120_000);
 
   // Where the furthest array a slot gives that way is the one holding the price, the window ends at
   // its last initialized tick that way, read from a fixed array (Raydium's) or a dynamic one
@@ -1063,36 +1024,19 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
     120_000,
   );
 
-  // Crema refuses a tick array its map does not mark, so a slot names fewer by the System program,
-  // and the swap at a price passes only the arrays before it.
-  it("Crema: a slot of one tick array passes one", async () => {
-    const order: Order = {
-      ...(await orderFor(VENUES.find((v) => v.venue === "Crema")!)),
-      amountIn: 10n * 10n ** 6n,
-    };
-    const all = succeeded(await cook(compiled("crema"), order));
-    expect(all.received).toBeGreaterThan(0n);
-    const first = (key(order.pay) < key(order.buy) ? order.pool.payA : order.pool.payB)[0]!;
-    const one = succeeded(
-      await cook(compiled("crema"), { ...order, ticks: [first, SYSTEM, SYSTEM] }),
-    );
-    expect([one.returned, one.received, one.paid]).toEqual([all.returned, all.received, all.paid]);
-  }, 120_000);
-
-  // Raydium's code and Crema walk on into the furthest tick array their slot gives, past where their
+  // Raydium's code walks on into the furthest tick array its slot gives, past where its
   // window ends, with the stop the command works out (`svm/compute-stops.ts`): its deep tick, that
   // array's last initialized tick that way, which the Stopped form reads in the array at the offsets
   // the command read it at, and checks there. The plain swap stops where that array begins; the
   // Stopped form ends a tick inside the deep tick, as the router holds a limit to any edge, past the
   // plain swap's price and having bought more. Each walks its whole way within one cook's units: on
-  // fixed arrays (Raydium's, PancakeSwap's, Stabble's), dynamic ones (Byreal's) and Crema's. `near`
+  // fixed arrays (Raydium's, PancakeSwap's, Stabble's) and dynamic ones (Byreal's). `near`
   // gives the slot the price's own array, the next one that way and one behind the price.
   const DEEP = [
     { venue: "RaydiumClmm", paysOther: false, near: true },
     { venue: "PancakeswapClmm", paysOther: true, near: true },
     { venue: "Byreal", paysOther: true, near: true },
     { venue: "StabbleClmm", paysOther: false, near: false },
-    { venue: "Crema", paysOther: false, near: false },
   ];
   const deepOrder = async ({ venue, paysOther, near }: (typeof DEEP)[number]) => {
     const base = await orderFor(VENUES.find((one) => one.venue === venue)!);
@@ -1114,20 +1058,10 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
   };
   /** A tick as the router reads it, its sign bit flipped, in the stop's deep bits. */
   const deepStop = (tick: number): bigint => (BigInt(tick) + (1n << 31n)) << 224n;
-  /** Where `deep`'s state lies in the slot's arrays: the array, the tick's index, and its first byte
-   *  that says it is initialized (Raydium's gross liquidity, Crema's flag). */
+  /** Where `deep`'s state lies in the slot's arrays: the array, the tick's index, and its gross
+   *  liquidity, which says it is initialized. */
   const stateOf = (p: Pool, ticks: readonly Address[], deep: number) => {
-    const pool = BYTES.get(p.pool)!;
-    if (p.venue === "crema") {
-      const spacing = Number(le(pool, 168, 2));
-      const passed = ticks.filter((at) => at !== SYSTEM);
-      const address = passed[passed.length - 1]!;
-      const array = BYTES.get(address)!;
-      const start = -443636 + (443636 % spacing) + Number(le(array, 8, 2)) * 64 * spacing;
-      const flag = 44 + ((deep - start) / spacing) * 133;
-      return { address, index: flag + 1, initialized: { at: flag, width: 1 } };
-    }
-    const spacing = Number(le(pool, 235, 2));
+    const spacing = Number(le(BYTES.get(p.pool)!, 235, 2));
     for (const address of ticks) {
       const array = BYTES.get(address);
       const start = array === undefined ? NaN : i32(array, 40);
@@ -1208,9 +1142,9 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
   // The deep tick read where the command read it: a place in its array that holds another tick means
   // the array is not laid out as the Stopped form reads it, and the cook reverts, naming it, rather
   // than walk on a guess; a tick no longer initialized there leaves the window where it was; and a
-  // tick no array of the slot holds reverts. On a fixed array (Raydium's), a dynamic one (Byreal's)
-  // and Crema's.
-  it.each(DEEP.filter((one) => ["RaydiumClmm", "Byreal", "Crema"].includes(one.venue)))(
+  // tick no array of the slot holds reverts. On a fixed array (Raydium's) and a dynamic one
+  // (Byreal's).
+  it.each(DEEP.filter((one) => ["RaydiumClmm", "Byreal"].includes(one.venue)))(
     "$venue: a deep tick its array does not hold as read reverts, one no longer initialized is not walked to",
     async (entry) => {
       const { order, p, paysA, ticks, stop, deep } = await deepOrder(entry);
@@ -1219,7 +1153,6 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
       expect(i32(BYTES.get(state.address)!, state.index)).toBe(deep);
       const other = new Uint8Array(4);
       new DataView(other.buffer).setInt32(0, deep + 1, true);
-      const layout = entry.venue === "Crema" ? "Crema's" : "Raydium's";
       expect(
         refused(
           await cook(program, {
@@ -1228,7 +1161,7 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
             edit: { address: state.address, offset: state.index, bytes: [...other] },
           }),
         ),
-      ).toBe(`deep: the tick array is not laid out as ${layout}`);
+      ).toBe("deep: the tick array is not laid out as Raydium's");
       const cleared = succeeded(
         await cook(program, {
           ...order,
@@ -1241,12 +1174,10 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
         }),
       );
       expect(String(cleared.price)).toBe(String(windowBound(p, paysA, ticks)));
-      const spacing = Number(le(BYTES.get(p.pool)!, entry.venue === "Crema" ? 168 : 235, 2));
+      const spacing = Number(le(BYTES.get(p.pool)!, 235, 2));
       const nowhere = deepStop(paysA ? deep - 1000 * spacing : deep + 1000 * spacing);
       expect(refused(await cook(program, { ...order, stop: nowhere }))).toBe(
-        entry.venue === "Crema"
-          ? "deep: its tick is not in the slot's last tick array"
-          : "deep: no tick array of the slot holds its tick",
+        "deep: no tick array of the slot holds its tick",
       );
     },
     300_000,
@@ -1296,10 +1227,6 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
         ...order,
         edit: { address: order.pool.pool, offset: 43, bytes: [Number(spacing + 1n) & 255, 0] },
       };
-    });
-    add("a paused pool", ["Crema"], async (entry) => {
-      const order = await orderFor(entry);
-      return { ...order, edit: { address: order.pool.pool, offset: 747, bytes: [1] } };
     });
     add("a market not open for taking", ["Phoenix"], async (entry) => {
       const order = await orderFor(entry);
@@ -1430,7 +1357,7 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
     it("a pool that is not the pair, and a market that is not", async () => {
       const stabble = { ...(await orderFor(VENUES[3]!)), buy: WSOL };
       expect(refused(await cook(compiled("stabbleClmm"), stabble))).toBe("pool is not the pair");
-      const phoenix = { ...(await orderFor(VENUES[8]!)), buy: USDT };
+      const phoenix = { ...(await orderFor(VENUES[7]!)), buy: USDT };
       expect(refused(await cook(compiled("phoenix"), phoenix))).toBe("market is not the pair");
     }, 120_000);
 
@@ -1449,7 +1376,7 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
 
     // The authority signs the swap, so the program a slot names must be the venue's own: each
     // venue's function checks its venue's id itself.
-    it.each(VENUES)(
+    it.each([...VENUES, CREMA])(
       "$venue: a slot naming another program reverts",
       async (entry) => {
         const order = await orderFor(entry);
@@ -1487,920 +1414,82 @@ describeSvm("@sauce/router's Solana arm, on the venues' own programs and pools",
   });
 
   // ---------------------------------------------------------------------------------------------
-  // A Crema pool that keeps its pair higher key first
+  // Crema, whose program takes withdrawals only
   // ---------------------------------------------------------------------------------------------
   //
-  // Crema keeps a pool's pair in the order the pool was created in, so its token A can be the higher
-  // key: it is on 14 of mainnet's 27 Crema pools, 6 of them live. Mainnet's USDT/USDC pool, 7MPnn7…,
-  // is one: USDT, its token A, is the higher key. Its price is a Q64.64 root of token B per token A,
-  // so paying USDT it falls and paying USDC it rises, the other way round from the pair's keys, which
-  // every other venue's direction follows. Each Crema function follows the pool's own order, and its
-  // slot names only the tick arrays the pool's map marks.
-  describe("Crema on a pool that keeps its pair higher key first: mainnet's USDT/USDC", () => {
-    const usdtUsdc = pool("crema-usdt-usdc");
-    const frame = cremaFrame(BYTES.get(usdtUsdc.pool)!);
-    const DIRECTIONS = [
-      { name: "paying USDC, its token B (the price rises)", pay: USDC, buy: USDT, paysA: false },
-      { name: "paying USDT, its token A (the price falls)", pay: USDT, buy: USDC, paysA: true },
+  // Crema's program has no swap instruction any more: one fails the whole transaction
+  // (`WithdrawOnly`), and no account says so, the pools' pause byte included. So every function that
+  // swaps at a Crema pool returns 0 having moved and called nothing, as for a paused pool. The bank
+  // holds no Crema program, so a call into one would fail the cook.
+  describe("Crema, whose program takes withdrawals only, is skipped", () => {
+    const FUNCTIONS = ["crema", "cremaStopped", "cremaAtLimit"] as const;
+    const SWAPS = [
+      { name: "crema-sol-usdc", pay: USDC, buy: WSOL },
+      { name: "crema-sol-usdc", pay: WSOL, buy: USDC },
+      { name: "crema-usdt-usdc", pay: USDC, buy: USDT },
+      { name: "crema-usdt-usdc", pay: USDT, buy: USDC },
     ] as const;
-    type Direction = (typeof DIRECTIONS)[number];
-    type CremaFn = "crema" | "cremaStopped" | "cremaAtLimit";
-    const FUNCTIONS: readonly CremaFn[] = ["crema", "cremaStopped", "cremaAtLimit"];
-
-    // The pool was read after the fixture's own slot, and Crema refuses a clock before its pool's
-    // last reward update.
-    beforeAll(() => {
-      const read = Math.max(
-        manifest.unixTimestamp,
-        ...manifest.pools.map((one) => one.unixTimestamp ?? 0),
-      );
-      const clock = harness.svm.getClock();
-      clock.unixTimestamp = BigInt(read) + 60n;
-      harness.svm.setClock(clock);
-    });
-
-    /** The five tick arrays the fixture holds for the pool, by array index. */
-    const ARRAY = new Map(
-      [...usdtUsdc.payA, ...usdtUsdc.payB].map(
-        (at) => [Number(le(BYTES.get(at)!, 8, 2)), at] as const,
-      ),
-    );
-    /** A slot's tick arrays paying token A or token B: the arrays the pool's map marks, then the System program. */
-    const ticksOf = (paysA: boolean) =>
-      markedTicks(usdtUsdc, paysA ? usdtUsdc.payA : usdtUsdc.payB);
-    /** 20 whole tokens, more than the pool trades inside a limit five basis points past its price. */
-    const AMOUNT = 20_000_000n;
-    const orderOf = (d: Direction): Order => ({
-      pool: usdtUsdc,
-      pay: d.pay,
-      buy: d.buy,
-      amountIn: AMOUNT,
-      priceLimit: (allIn(usdtUsdc, d.paysA) * 10005n) / 10000n,
-      ticks: ticksOf(d.paysA),
-    });
-    /** A function's cook, traced: `…AtLimit` takes the limit worked out from the price limit. */
-    const run = (fn: CremaFn, d: Direction, change: Partial<Order> = {}): Promise<Outcome> => {
-      const order = { ...orderOf(d), ...change };
-      return cook(compiled(fn), {
-        ...order,
-        limit: change.limit ?? sqrtAtCost(order.priceLimit, frame.fee, d.paysA),
+    /** A swap a pool trading again would fill: a limit past its price, in each function's terms. */
+    const orderOf = ({ name, pay, buy }: (typeof SWAPS)[number]): Order => {
+      const p = pool(name);
+      // The pool keeps its pair in the order it was created in, its token A at 40.
+      const paysA = getAddressCodec().decode(BYTES.get(p.pool)!.subarray(40, 72)) === pay;
+      return {
+        pool: p,
+        pay,
+        buy,
+        amountIn: 5_000_000n,
+        priceLimit: (allIn(p, paysA) * 10005n) / 10000n,
+        limit: raydiumSqrtPriceAtTick(paysA ? -443636 : 443636),
+        minOut: 1n,
+        ticks: paysA ? p.payA : p.payB,
         trace: true,
-      });
-    };
-    /** How far below the exact limit a swap at a price may stop: it rounds its roots down. */
-    const HAIR = 64n;
-
-    /**
-     * The edits that clear the tick-array map's marks for the arrays a walk this way could take (the
-     * price's own array and each way on): the SDK then has no array to name for the direction.
-     */
-    const noMarks = (p: Pool, paysA: boolean): Edit[] => {
-      const own = Number(le(BYTES.get(p.payA[0]!)!, 8, 2)); // the price's own array
-      const map = BYTES.get(p.extra)!;
-      const cleared = new Uint8Array(map);
-      for (const index of markedIndices(map)) {
-        const at = 8 + (index >> 3);
-        if (paysA ? index <= own : index >= own) cleared[at] = cleared[at]! & ~(1 << (index & 7));
-      }
-      return [...cleared].flatMap((byte, offset) =>
-        byte === map[offset] ? [] : [{ address: p.extra, offset, bytes: [byte] }],
-      );
-    };
-    /** The loader `svmPoolSlot` reads the fixture through, with `edits` applied. */
-    const loaderWith =
-      (edits: readonly Edit[]): OwnedAccountLoader =>
-      async (at) => {
-        const data = BYTES.get(at);
-        if (data === undefined) return null;
-        const edited = new Uint8Array(data);
-        for (const edit of edits) if (edit.address === at) edited.set(edit.bytes, edit.offset);
-        return { data: edited, owner: SNAPSHOT.get(at)!.owner as Address };
       };
-    /** The edit that moves a pool's tick, and not its price, to `tick`. */
-    const tickAt = (p: Pool, tick: number): Edit => {
-      const bytes = new Uint8Array(4);
-      new DataView(bytes.buffer).setInt32(0, tick, true);
-      return { address: p.pool, offset: 206, bytes: [...bytes] };
     };
-    // The sorted SOL/USDC pool keeps its lower key, WSOL, as its token A, so the pair's keys and the
-    // pool's own order agree.
-    const sorted = pool("crema-sol-usdc");
-    const sortedFrame = cremaFrame(BYTES.get(sorted.pool)!);
-    const CONTROLS = [
-      {
-        name: "paying USDC (the price rises)",
-        pay: USDC,
-        buy: WSOL,
-        paysA: false,
-        amountIn: 1_000_000n * 10n ** 6n,
-        fill: [22_094_785n, 2_677_555n],
-      },
-      {
-        name: "paying WSOL (the price falls)",
-        pay: WSOL,
-        buy: USDC,
-        paysA: true,
-        amountIn: 10n * 10n ** 9n,
-        fill: [2_671_530n, 22_144_599n],
-      },
-    ] as const;
-    /** A swap through the sorted pool, as the controls fill it: a limit five basis points past its price. */
-    const sortedOrder = (c: (typeof CONTROLS)[number]): Order => ({
-      pool: sorted,
-      pay: c.pay,
-      buy: c.buy,
-      amountIn: c.amountIn,
-      priceLimit: (allIn(sorted, c.paysA) * 10005n) / 10000n,
-    });
+    const nothing = (outcome: Extract<Outcome, { ok: true }>) =>
+      expect({
+        returned: outcome.returned,
+        received: outcome.received,
+        paid: outcome.paid,
+        changed: outcome.changed,
+        called: outcome.cpi !== undefined,
+      }).toEqual({ returned: 0n, received: 0n, paid: 0n, changed: [], called: false });
 
-    it("bounds a real 64-read Crema trade up to the largest limit, with and without a start bound", async () => {
-      const last = sorted.payA[2]!;
-      const spacing = sortedFrame.spacing;
-      const index = Number(le(BYTES.get(last)!, 8, 2));
-      const start = -443636 + (443636 % spacing) + index * 64 * spacing;
-      const bottom = start + 63 * spacing;
-      const tick = bottom + 40;
-      const sqrt = raydiumSqrtPriceAtTick(tick);
-      const at = (pos: number) => 44 + pos * 133;
-      const marked = [...BYTES.get(last)!.subarray(at(59), at(60))];
-      marked.splice(
-        0,
-        21,
-        1,
-        ...bytesLe(BigInt(bottom), 4),
-        ...bytesLe(raydiumSqrtPriceAtTick(bottom), 16),
-      );
-      const order: Order = {
-        ...sortedOrder(CONTROLS[1]),
-        ticks: [last, SYSTEM, SYSTEM],
-        edits: [
-          tickAt(sorted, tick),
-          { address: sorted.pool, offset: 190, bytes: bytesLe(sqrt, 16) },
-          ...Array.from({ length: 63 }, (_, i) => ({ address: last, offset: at(i), bytes: [0] })),
-          { address: last, offset: at(63), bytes: marked },
-        ],
-      };
-      expect(index).toBe(130);
-      const costAt = (root: bigint) =>
-        (Q128 * E18 * 1_000_000n) / (root * root * (1_000_000n - sortedFrame.fee));
-      // Read the real scan's return, not a reimplementation: finding position 63 takes 64 reads.
-      const router = routerSource("svm").replace(
-        "function cremaStop(",
-        "export function cremaStop(",
-      );
-      const source = svmProgramCalling("cremaStopped")
-        .replace(/^import [^\n]+/, 'import { cremaStop } from "./crema-probe.js";')
-        .replace(/\n {2}return [^\n]+/, `\n  return cremaStop([${SVM_SLOT.join(", ")}], true);`);
-      const probe = compileSauceProgram("solana", source, {
-        resolve: (path) =>
-          path.includes("crema-probe") ? new TextEncoder().encode(router) : undefined,
-      });
-      expect(succeeded(await cook(probe, order)).returned).toBe((1n << 31n) + BigInt(bottom));
-
-      const near = (costAt(sqrt) * 10005n) / 10000n;
-      const maxStop = (1n << 192n) - 1n;
-      const from = ((1n << 31n) + BigInt(tick + SVM_HEADROOM_TICKS * spacing)) << 192n;
-      const figures: number[] = [];
-      for (const priceLimit of [
-        near,
-        costAt(raydiumSqrtPriceAtTick(start)),
-        near * 3n,
-        maxStop,
-        (1n << 256n) - 1n,
-      ]) {
-        const amount = priceLimit === near ? 2_267_227n : 17_672_882n;
-        for (const [name, stop] of [
-          ["crema", 0n],
-          ["cremaStopped", 0n],
-          ["cremaStopped", from | (priceLimit > maxStop ? maxStop : priceLimit)],
-        ] as const) {
-          const result = await besides(name, { ...order, priceLimit, stop });
-          expect([result.swap.received, result.swap.returned]).toEqual([amount, amount]);
-          expect(result.swap.cpi?.accounts.at(-1)).toBe(last);
-          figures.push(result.router);
-        }
-      }
-      holdsBound(SVM_CREMA_SWAP_FIXED, figures, 1.02);
-    });
-
-    it("measures the Crema own-limit slot check without changing the shipped router", async () => {
-      const router = routerSource("svm");
-      const clause = "  if (!ok || slot[6].address == 0) {";
-      expect(router.split(clause)).toHaveLength(2);
-      const noClause = router.replace(clause, "  if (!ok) {");
-      const source = svmProgramCalling("cremaAtLimit").replace(
-        '"@sauce/router"',
-        '"./crema-probe.js"',
-      );
-      const compile = (text: string) =>
-        compileSauceProgram("solana", source, {
-          resolve: (path) =>
-            path.includes("crema-probe") ? new TextEncoder().encode(text) : undefined,
-        });
-      const original = compile(router);
-      const trimmed = compile(noClause);
-      expect(original.bytecode).toEqual(compiled("cremaAtLimit").bytecode);
-      for (const c of CONTROLS) {
-        for (const fill of [true, false]) {
-          const order = sortedOrder(c);
-          const price = fill ? order.priceLimit : (allIn(sorted, c.paysA) * 9990n) / 10000n;
-          const args = {
-            ...order,
-            limit: sqrtAtCost(price, sortedFrame.fee, c.paysA),
-            trace: true,
-          };
-          const swap = succeeded(await cook(original, args));
-          const less = succeeded(await cook(trimmed, args));
-          expect([swap.received, swap.paid]).toEqual([less.received, less.paid]);
-          expect(swap.units!).toBeGreaterThan(less.units!);
-        }
-      }
-    });
-
-    it("keeps USDT, the higher key, as its token A, and its map marks two of the five arrays", () => {
-      expect([frame.tokenA, frame.tokenB]).toEqual([USDT, USDC]);
-      expect(key(frame.tokenA) > key(frame.tokenB)).toBe(true);
-      // Paying token A the walk goes down: the window names the price's own array, 3465, and the
-      // two below it; paying token B, the price's own and the two above.
-      expect(
-        [usdtUsdc.payA, usdtUsdc.payB].map((window) =>
-          window.map((at) => Number(le(BYTES.get(at)!, 8, 2))),
-        ),
-      ).toEqual([
-        [3465, 3464, 3463],
-        [3465, 3466, 3467],
-      ]);
-      // The map marks 3465 and 3466 alone. The price, at tick -17, is in 3465, whose one
-      // initialized tick is -22; 3466 holds 18 and 26; the three arrays it does not mark exist and
-      // hold none.
-      expect(markedIndices(BYTES.get(usdtUsdc.extra)!)).toEqual([3465, 3466]);
-      expect(frame.tick).toBe(-17);
-      expect(
-        [3463, 3464, 3465, 3466, 3467].map((index) =>
-          initializedTicks(BYTES.get(ARRAY.get(index)!)!, frame.spacing),
-        ),
-      ).toEqual([[], [], [-22], [18, 26], []]);
-      expect([ticksOf(true), ticksOf(false)]).toEqual([
-        [ARRAY.get(3465), SYSTEM, SYSTEM],
-        [ARRAY.get(3465), ARRAY.get(3466), SYSTEM],
-      ]);
-    });
-
-    // Each function trades the pool both ways. The limit is worked out in `crema-order.ts` from the
-    // pool's own price and fee, never from the router's arithmetic or the instruction it sends: a
-    // swap ends where the next unit would cost no more than `priceLimit` (the price is the pool's
-    // after the cook), and the whole swap's average cost is held to it too.
-    describe.each(DIRECTIONS)("$name", (d) => {
-      it.each(FUNCTIONS)(
-        "%s fills, no unit costing more than the limit",
-        async (fn) => {
-          const order = orderOf(d);
-          const outcome = succeeded(await run(fn, d));
-          expect(outcome.received).toBeGreaterThan(0n);
-          expect(outcome.returned).toBe(outcome.received);
-          expect(outcome.paid).toBeLessThan(order.amountIn); // the rest stays in the paying account
-          expect(marginalCost(outcome.price!, frame.fee, d.paysA)).toBeLessThanOrEqual(
-            order.priceLimit,
-          );
-          expect(outcome.paid * E18).toBeLessThanOrEqual(order.priceLimit * outcome.received);
-        },
-        120_000,
-      );
-    });
-
-    it("paying USDC, the swap at a price reaches the limit to a hair, and the one at the pool's own limit exactly", async () => {
-      const d = DIRECTIONS[0];
-      const exact = sqrtAtCost(orderOf(d).priceLimit, frame.fee, d.paysA);
-      const priced = succeeded(await run("crema", d));
-      const stopped = succeeded(await run("cremaStopped", d));
-      const atLimit = succeeded(await run("cremaAtLimit", d));
-      expect(atLimit.price).toBe(exact);
-      for (const outcome of [priced, stopped]) {
-        expect(outcome.price! <= exact).toBe(true);
-        expect(exact - outcome.price!).toBeLessThan(HAIR);
-      }
-      expect(stopped.price).toBe(priced.price);
-      expect([priced.received, priced.paid]).toEqual([984_404n, 983_084n]);
-      expect([stopped.received, stopped.paid]).toEqual([984_404n, 983_084n]);
-      expect([atLimit.received, atLimit.paid]).toEqual([984_404n, 983_084n]);
-    }, 120_000);
-
-    // Paying USDT the price falls to the limit's tick, -22, which is the initialized tick of the
-    // pool's own array and the last of the window: below it Crema's program finds no next tick in
-    // the arrays the slot holds, and fails the transaction. A swap at a price is held a tick inside
-    // that edge, at tick -21, and fills 786,367 USDC; the pool's own limit is taken as it is given,
-    // at tick -22 (above the initialized tick's price, which it does not cross), and fills
-    // 982,738. The price limit is not what stops the first.
-    it("paying USDT, the swap at a price is held a tick inside the window's last initialized tick, the pool's own limit is taken raw", async () => {
-      const d = DIRECTIONS[1];
-      const order = orderOf(d);
-      const [last] = initializedTicks(BYTES.get(ARRAY.get(3465)!)!, frame.spacing);
-      expect(last).toBe(-22);
-      const exact = sqrtAtCost(order.priceLimit, frame.fee, d.paysA);
-      const priced = succeeded(await run("crema", d));
-      expect(priced.received).toBeGreaterThan(0n);
-      expect(i32(poolData(usdtUsdc), 206)).toBe(last! + 1);
-      expect(priced.price! > exact).toBe(true); // not past the limit: short of it
-      expect([priced.received, priced.paid]).toEqual([786_367n, 787_938n]);
-      const stopped = succeeded(await run("cremaStopped", d));
-      expect([stopped.received, stopped.paid, stopped.price]).toEqual([
-        priced.received,
-        priced.paid,
-        priced.price,
-      ]);
-      const atLimit = succeeded(await run("cremaAtLimit", d));
-      expect(i32(poolData(usdtUsdc), 206)).toBe(last);
-      expect(atLimit.price).toBe(exact);
-      expect([atLimit.received, atLimit.paid]).toEqual([982_738n, 984_750n]);
-    }, 120_000);
-
-    // A limit two basis points past the price, paying USDT, falls inside the window: it is the limit
-    // that stops the swap, at a tick above the window's edge, to a hair of the exact limit, and the
-    // last unit it buys costs no more than `priceLimit`, fee paid. A limit taken wrongly paying
-    // token A (halved, say) runs the swap on to the window's edge instead.
-    it("paying USDT, a limit inside the window is what stops the swap, and the swap costs no more than it", async () => {
-      const d = DIRECTIONS[1];
-      const priceLimit = (allIn(usdtUsdc, d.paysA) * 10002n) / 10000n;
-      const exact = sqrtAtCost(priceLimit, frame.fee, d.paysA);
-      const [last] = initializedTicks(BYTES.get(ARRAY.get(3465)!)!, frame.spacing);
-      for (const fn of ["crema", "cremaStopped"] as const) {
-        const outcome = succeeded(await run(fn, d, { priceLimit }));
-        expect(outcome.received).toBeGreaterThan(0n);
-        expect(outcome.paid).toBeLessThan(AMOUNT); // stopped by the limit, with input left
-        expect(i32(poolData(usdtUsdc), 206)).toBeGreaterThan(last! + 1); // short of the window's edge
-        const away = outcome.price! > exact ? outcome.price! - exact : exact - outcome.price!;
-        expect(away).toBeLessThan(HAIR);
-        expect(outcome.paid * E18).toBeLessThanOrEqual(priceLimit * outcome.received!);
-      }
-    }, 120_000);
-
-    // The same instruction: what the function sends Crema's program is what `cremaCpi` sends for the
-    // pool's own direction, the same amount and the same limit, the same data and the same accounts
-    // (the Pot's token accounts told apart by their place).
-    /** `cremaCpi` programs, by the number of accounts they list. */
-    const cpiPrograms = new Map<number, Compiled>();
-    const compiledCpi = (accounts: number): Compiled => {
-      let program = cpiPrograms.get(accounts);
-      if (program === undefined) {
-        program = compileSauceProgram("solana", svmProgramCalling("cremaCpi", accounts));
-        cpiPrograms.set(accounts, program);
-      }
-      return program;
-    };
-    /** `cremaCpi`'s accounts in Crema's own order, each with the role the swap gives it: the
-     *  config, the pool, mints A and B, the Pot's account of each, vaults A and B, the tick-array
-     *  map, the authority, SPL Token, then the tick arrays. */
-    const cpiAccounts =
-      (d: Direction, ticks: readonly Address[]) =>
-      (own: { source: Address; recipient: Address }): Record<string, Meta> => {
-        const w = AccountRole.WRITABLE;
-        const r = AccountRole.READONLY;
-        const accountOf = (mint: Address): Address => (mint === d.pay ? own.source : own.recipient);
-        const list: [Address, AccountRole][] = [
-          [usdtUsdc.config, r],
-          [usdtUsdc.pool, w],
-          [frame.tokenA, r],
-          [frame.tokenB, r],
-          [accountOf(frame.tokenA), w],
-          [accountOf(frame.tokenB), w],
-          [usdtUsdc.vaultA, w],
-          [usdtUsdc.vaultB, w],
-          [usdtUsdc.extra, w],
-          [harness.pot, r],
-          [TOKEN, r],
-          ...ticks.filter((at) => at !== SYSTEM).map((at): [Address, AccountRole] => [at, w]),
-        ];
-        return {
-          program: { address: usdtUsdc.program, role: r },
-          ...Object.fromEntries(list.map(([address, role], i) => [`a${i}`, { address, role }])),
-        };
-      };
-    /** A cook's instruction to Crema, the Pot's two token accounts named by their place. */
-    const told = (outcome: Extract<Outcome, { ok: true }>) => ({
-      data: outcome.cpi!.data,
-      accounts: outcome.cpi!.accounts.map((at) =>
-        at === outcome.source
-          ? "the Pot's paying account"
-          : at === outcome.recipient
-            ? "the Pot's receiving account"
-            : at,
+    it.each(
+      SWAPS.flatMap((swap) =>
+        FUNCTIONS.map((fn) => ({
+          ...swap,
+          fn,
+          side: swap.pay === USDC ? "paying USDC" : "selling for USDC",
+        })),
       ),
-    });
-
-    it.each(DIRECTIONS)(
-      "$name: crema sends the instruction cremaCpi sends",
-      async (d) => {
-        const order = orderOf(d);
-        const sent = succeeded(await run("crema", d));
-        expect(sent.received).toBeGreaterThan(0n);
-        // Crema's `swap`: its discriminator, a_to_b and by_amount_in, the amount and the least out
-        // (two u64s), then the sqrt price limit (a u128).
-        const data = Buffer.from(sent.cpi!.data, "hex");
-        expect(data).toHaveLength(42);
-        expect(data.subarray(0, 8).toString("hex")).toBe("f8c69e91e17587c8");
-        expect([data[8], data[9]]).toEqual([d.paysA ? 1 : 0, 1]);
-        expect([le(data, 10, 8), le(data, 18, 8)]).toEqual([order.amountIn, 0n]);
-        const direct = succeeded(
-          await cook(compiledCpi(11 + order.ticks!.filter((at) => at !== SYSTEM).length), {
-            ...order,
-            limit: le(data, 26, 16),
-            aToB: d.paysA,
-            accounts: cpiAccounts(d, order.ticks!),
-            trace: true,
-          }),
-        );
-        expect(told(direct)).toEqual(told(sent));
-        expect([direct.paid, direct.received]).toEqual([sent.paid, sent.received]);
-        expect(direct.returned).toBe(sent.paid); // `cremaCpi` returns what the paying account paid
+    )(
+      "$fn, $name $side: returns 0, having called nothing and moved nothing, its pool not paused",
+      async (swap) => {
+        const order = orderOf(swap);
+        expect(BYTES.get(order.pool.pool)![747]).toBe(0);
+        expect(harness.svm.getAccount(order.pool.program).exists).toBe(false);
+        const { swap: outcome, router } = await besides(swap.fn, order);
+        nothing(outcome);
+        // What the allocator reserves for a pool it pins to a skip.
+        expect(router).toBeLessThanOrEqual(SVM_SWAP_PINNED);
       },
       120_000,
     );
 
-    // A swap that does not run returns 0 having moved nothing, as every other function's does: an
-    // input too small to buy one unit, a pool already past its limit, and a pool with no liquidity;
-    // and one that ran below its floor reverts. Each is shown against the swap that fills, so a 0
-    // is the skip's.
-    describe.each(DIRECTIONS)("$name", (d) => {
-      const emptied = {
-        address: usdtUsdc.pool,
-        offset: LAYOUT.crema!.liquidity,
-        bytes: Array<number>(16).fill(0),
-      };
-      const SKIPS: [string, Partial<Order>][] = [
-        ["an input too small to buy one unit", { amountIn: 1n }],
-        [
-          "a pool already past its limit",
-          { priceLimit: (allIn(usdtUsdc, d.paysA) * 9990n) / 10000n },
-        ],
-        ["a pool with no liquidity at its price", { edit: emptied }],
-      ];
-      it.each(SKIPS.flatMap(([why, change]) => FUNCTIONS.map((fn) => [fn, why, change] as const)))(
-        "%s: %s returns 0",
-        async (fn, _why, change) => {
-          expect(succeeded(await run(fn, d)).received).toBeGreaterThan(0n);
-          const skipped = succeeded(await run(fn, d, change));
-          expect({
-            returned: skipped.returned,
-            received: skipped.received,
-            paid: skipped.paid,
-            changed: skipped.changed,
-            called: skipped.cpi !== undefined,
-          }).toEqual({
-            returned: 0n,
-            received: 0n,
-            paid: 0n,
-            changed: change.edit === undefined ? [] : [change.edit.address],
-            called: false,
-          });
-        },
-        120_000,
-      );
-
-      it.each(["crema", "cremaStopped"] as const)(
-        "%s: a floor above what it receives reverts, one at it does not",
-        async (fn) => {
-          const { received } = succeeded(await run(fn, d));
-          expect(received).toBeGreaterThan(0n);
-          expect(refused(await run(fn, d, { minOut: received + 1n }))).toBe("below minOut");
-          expect(succeeded(await run(fn, d, { minOut: received })).received).toBe(received);
-        },
-        120_000,
-      );
-
-      it("cremaAtLimit: its floor is Crema's own, which refuses above what it receives", async () => {
-        const { received } = succeeded(await run("cremaAtLimit", d));
-        expect(received).toBeGreaterThan(0n);
-        const refusal = await run("cremaAtLimit", d, { minOut: received + 1n });
-        if (refusal.ok) throw new Error("the cook succeeded; expected Crema to refuse it");
-        expect(
-          refusal.logs.filter((line) => line.startsWith(`Program ${usdtUsdc.program} failed:`)),
-        ).toHaveLength(1);
-        expect(succeeded(await run("cremaAtLimit", d, { minOut: received })).received).toBe(
-          received,
+    it.each(FUNCTIONS)(
+      "%s: a missing slot and no input return 0, a slot of another venue is refused",
+      async (fn) => {
+        const order = orderOf(SWAPS[0]);
+        nothing(succeeded(await cook(compiled(fn), { ...order, pool: NONE })));
+        nothing(succeeded(await cook(compiled(fn), { ...order, amountIn: 0n })));
+        const orca = pool("orca-whirlpool-sol-usdc");
+        expect(refused(await cook(compiled(fn), { ...order, pool: orca, ticks: orca.payB }))).toBe(
+          "not a Crema pool",
         );
-      }, 120_000);
-    });
-
-    // The Stopped form's start bound, bits 192 to 223 of `stop`: the tick the pool's price may lie
-    // no further from the stop than, as the router reads a tick (its sign bit flipped). Paying token
-    // A the price falls, so a pool whose tick has risen past the bound is skipped; paying token B,
-    // one whose tick has fallen past it. A bound a tick short of the pool's own tick the way the
-    // price may move trades as the plain swap does; one a tick past it skips, calling nothing.
-    describe("the Stopped form", () => {
-      const live = BigInt(frame.tick) + (1n << 31n);
-      it.each(DIRECTIONS)(
-        "$name: its start bound skips a pool whose price has moved a tick the wrong way",
-        async (d) => {
-          const order = orderOf(d);
-          const program = compiled("cremaStopped");
-          const [through, past] = d.paysA ? [live + 1n, live - 1n] : [live - 1n, live + 1n];
-          // A bound the price has not passed: the swap runs, and Crema is sent its instruction.
-          const passed = succeeded(
-            await cook(program, { ...order, stop: through << 192n, trace: true }),
-          );
-          expect(passed.received).toBeGreaterThan(0n);
-          expect(passed.cpi).toBeDefined();
-          // The same fill as with no bound at all.
-          const plain = succeeded(await cook(program, { ...order, stop: 0n }));
-          expect([passed.returned, passed.received, passed.paid, passed.price]).toEqual([
-            plain.returned,
-            plain.received,
-            plain.paid,
-            plain.price,
-          ]);
-          // A bound the price has passed: skipped, returning 0, and Crema is never called.
-          const skipped = succeeded(
-            await cook(program, { ...order, stop: past << 192n, trace: true }),
-          );
-          expect([skipped.returned, skipped.received, skipped.paid]).toEqual([0n, 0n, 0n]);
-          expect(skipped.cpi).toBeUndefined(); // no instruction into Crema's program
-          expect(skipped.changed).toEqual([]);
-        },
-        120_000,
-      );
-
-      // A deep tick (bits 224 to 255) walks the window on into the slot's last array. Paying USDC
-      // the slot's last array is 3466, which holds the initialized ticks 18 and 26: the plain swap
-      // stops where it begins, tick 12, and with the deep tick 26 the swap walks on across tick 18 to
-      // a tick inside 26, having bought more. Paying USDT the slot's one array, 3465, holds a single
-      // initialized tick, -22, which is already the window's end: no deep tick walks it on, and one
-      // that array does not hold as initialized leaves the window where it was.
-      it("paying USDC, a deep tick walks the window on across an initialized tick", async () => {
-        const d = DIRECTIONS[0];
-        const order = {
-          ...orderOf(d),
-          priceLimit: allIn(usdtUsdc, d.paysA) * 3n,
-          amountIn: 10_000_000_000n * 10n ** 6n,
-        };
-        const ticks = order.ticks!;
-        const deep = initializedTicks(BYTES.get(ARRAY.get(3466)!)!, frame.spacing).at(-1)!;
-        expect(deep).toBe(26);
-        const plain = succeeded(await cook(compiled("crema"), order));
-        expect(String(plain.price)).toBe(String(windowBound(usdtUsdc, d.paysA, ticks)));
-        const walked = succeeded(
-          await cook(compiled("cremaStopped"), { ...order, stop: deepStop(deep) }),
-        );
-        expect(String(walked.price)).toBe(String(windowBound(usdtUsdc, d.paysA, ticks, deep)));
-        expect(walked.received > plain.received).toBe(true);
-      }, 300_000);
-
-      it("paying USDT, a deep tick its array does not hold as initialized leaves the window where it was", async () => {
-        const d = DIRECTIONS[1];
-        const order = {
-          ...orderOf(d),
-          priceLimit: allIn(usdtUsdc, d.paysA) * 3n,
-          amountIn: 10_000_000_000n * 10n ** 6n,
-        };
-        const deep = -30;
-        expect(initializedTicks(BYTES.get(ARRAY.get(3465)!)!, frame.spacing)).not.toContain(deep);
-        const plain = succeeded(await cook(compiled("crema"), order));
-        expect(String(plain.price)).toBe(String(windowBound(usdtUsdc, d.paysA, order.ticks!)));
-        expect(plain.received).toBeGreaterThan(0n);
-        const held = succeeded(
-          await cook(compiled("cremaStopped"), { ...order, stop: deepStop(deep) }),
-        );
-        expect([held.received, held.paid, held.price]).toEqual([
-          plain.received,
-          plain.paid,
-          plain.price,
-        ]);
-      }, 300_000);
-    });
-
-    // The slot the SDK reads from the pool (`svm/pool-slot.ts`) names only the tick arrays its map
-    // marks, the arrays the fixture holds beside them left out: Crema refuses an array its map does
-    // not mark (`InvalidTickArrayAccount`, 6015). `cremaCpi` sends the swap on the accounts given,
-    // so it shows what Crema's program makes of the slot.
-    it.each(DIRECTIONS)(
-      "$name: the slot the SDK reads is one Crema's program takes",
-      async (d) => {
-        const loader: OwnedAccountLoader = async (at) => {
-          const data = BYTES.get(at);
-          return data === undefined
-            ? null
-            : { data: new Uint8Array(data), owner: SNAPSHOT.get(at)!.owner as Address };
-        };
-        const slot = await svmPoolSlot(loader, usdtUsdc.pool, d.pay);
-        const order = orderOf(d);
-        const used = slot.ticks.filter((at) => at !== SYSTEM);
-        const sent = succeeded(
-          await cook(compiledCpi(11 + used.length), {
-            ...order,
-            limit: sqrtAtCost(order.priceLimit, frame.fee, d.paysA),
-            aToB: d.paysA,
-            accounts: cpiAccounts(d, slot.ticks),
-          }),
-        );
-        expect(sent.paid).toBeGreaterThan(0n);
-        expect(sent.received).toBeGreaterThan(0n);
       },
       120_000,
     );
-
-    // A direction whose tick-array map marks no array. The slot the SDK reads for it names no tick
-    // array, its three places the System program: a pool with nothing marked that way has nothing to
-    // trade there (and a pool one-sided like that has no liquidity either), so every function skips
-    // it, returning 0 with no call into Crema, rather than read a tick array it was not given
-    // (`cremaStop` reads the slot's last array, and `cremaAtLimit` sends its arrays to Crema, which
-    // takes at least one). With the liquidity left as it is, which no pool on chain can have, it
-    // shows the skip does not rely on it. A pool of another program is still refused, not skipped.
-    describe("a direction whose map marks no tick array", () => {
-      /** The edits that clear the map's marks for a walk this way and, where `emptied`, the pool's liquidity. */
-      const editsOf = (d: Direction, emptied: boolean): Edit[] => [
-        ...(emptied
-          ? [
-              {
-                address: usdtUsdc.pool,
-                offset: LAYOUT.crema!.liquidity,
-                bytes: Array<number>(16).fill(0),
-              },
-            ]
-          : []),
-        ...noMarks(usdtUsdc, d.paysA),
-      ];
-      const CASES = DIRECTIONS.flatMap((d) =>
-        [true, false].flatMap((emptied) =>
-          FUNCTIONS.map((fn) => ({
-            name: `${fn}, ${d.pay === USDC ? "paying USDC" : "paying USDT"}, ${emptied ? "no liquidity" : "liquidity as it is"}`,
-            fn,
-            d,
-            emptied,
-          })),
-        ),
-      );
-      it.each(CASES)(
-        "$name: returns 0, having called nothing and moved nothing",
-        async ({ fn, d, emptied }) => {
-          const edits = editsOf(d, emptied);
-          const slot = await svmPoolSlot(loaderWith(edits), usdtUsdc.pool, d.pay);
-          expect(slot.ticks).toEqual([SYSTEM, SYSTEM, SYSTEM]);
-          const outcome = succeeded(await run(fn, d, { ticks: [...slot.ticks], edits }));
-          expect({
-            returned: outcome.returned,
-            received: outcome.received,
-            paid: outcome.paid,
-            called: outcome.cpi !== undefined,
-            changed: [...outcome.changed].sort(),
-          }).toEqual({
-            returned: 0n,
-            received: 0n,
-            paid: 0n,
-            called: false,
-            changed: [...new Set(edits.map((edit) => edit.address))].sort(),
-          });
-        },
-        120_000,
-      );
-
-      it.each(FUNCTIONS)(
-        "%s: a pool of another program with no tick array is refused, not skipped",
-        async (fn) => {
-          const orca = await orderFor(VENUES.find((one) => one.venue === "OrcaWhirlpool")!);
-          expect(
-            refused(await cook(compiled(fn), { ...orca, ticks: [SYSTEM, SYSTEM, SYSTEM] })),
-          ).toBe("not a Crema pool");
-        },
-        120_000,
-      );
-
-      // A caller's mistake is refused whatever the window holds, never skipped: a pair the pool does
-      // not hold, and for `cremaAtLimit` a limit past its 16-byte field.
-      it.each(FUNCTIONS)(
-        "%s: a pair the pool does not hold is refused, not skipped",
-        async (fn) => {
-          const none: Partial<Order> = { buy: WSOL, ticks: [SYSTEM, SYSTEM, SYSTEM] };
-          expect(refused(await run(fn, DIRECTIONS[0], none))).toBe("pool is not the pair");
-          expect(refused(await run(fn, DIRECTIONS[1], none))).toBe("pool is not the pair");
-        },
-        120_000,
-      );
-
-      it("cremaAtLimit: a limit past 128 bits is refused, not skipped", async () => {
-        const wide: Partial<Order> = { limit: 1n << 128n, ticks: [SYSTEM, SYSTEM, SYSTEM] };
-        for (const d of DIRECTIONS)
-          expect(refused(await run("cremaAtLimit", d, wide))).toBe("limit past 128 bits");
-      }, 120_000);
-
-      // The refusals of a caller's mistake come before the empty window's skip: a floor past the
-      // order's 64-bit field and a zero limit, which Crema's program refuses itself, are refused
-      // by the router, in its words, with no tick array to read.
-      it.each(DIRECTIONS)(
-        "cremaAtLimit, $name: a floor past 64 bits and a zero limit are refused, not skipped",
-        async (d) => {
-          const edits = editsOf(d, false);
-          const slot = await svmPoolSlot(loaderWith(edits), usdtUsdc.pool, d.pay);
-          expect(slot.ticks).toEqual([SYSTEM, SYSTEM, SYSTEM]);
-          const empty: Partial<Order> = { ticks: [...slot.ticks], edits };
-          expect(refused(await run("cremaAtLimit", d, { ...empty, minOut: 1n << 64n }))).toBe(
-            "minOut past 64 bits",
-          );
-          expect(refused(await run("cremaAtLimit", d, { ...empty, limit: 0n }))).toBe(
-            "Crema takes no zero limit",
-          );
-        },
-        120_000,
-      );
-    });
-
-    // `cremaStop` reads the slot's last tick array against the pool's tick as it is when the swap
-    // runs, and a slot is built for the price as it was: a last array that lies wholly on the wrong
-    // side of the price (it starts above it, paying USDT; it ends below it, paying USDC), or a price
-    // that has since left the slot's arrays behind, leaves no window, so the swap is skipped,
-    // returning 0 with no call into Crema, rather than failing the whole transaction (an underflow
-    // reading its position). The edits move the pool's tick and leave its price as it is.
-    describe("a slot whose last tick array the price is not in or ahead of", () => {
-      const CASES: readonly { name: string; d: Direction; change: Partial<Order> }[] = [
-        {
-          name: "paying USDT, the array starts above the price",
-          d: DIRECTIONS[1],
-          change: { ticks: [ARRAY.get(3466)!, SYSTEM, SYSTEM] },
-        },
-        {
-          name: "paying USDT, the price has fallen below the array",
-          d: DIRECTIONS[1],
-          change: { edit: tickAt(usdtUsdc, -150) },
-        },
-        {
-          name: "paying USDC, the array ends below the price",
-          d: DIRECTIONS[0],
-          change: { ticks: [ARRAY.get(3464)!, SYSTEM, SYSTEM] },
-        },
-        {
-          name: "paying USDC, the price has risen above the arrays",
-          d: DIRECTIONS[0],
-          change: { edit: tickAt(usdtUsdc, 150) },
-        },
-      ];
-      it.each(
-        CASES.flatMap((c) => (["crema", "cremaStopped"] as const).map((fn) => ({ ...c, fn }))),
-      )(
-        "$fn, $name: returns 0, having called nothing",
-        async ({ fn, d, change }) => {
-          const outcome = succeeded(await run(fn, d, change));
-          expect({
-            returned: outcome.returned,
-            received: outcome.received,
-            paid: outcome.paid,
-            called: outcome.cpi !== undefined,
-            changed: [...outcome.changed].sort(),
-          }).toEqual({
-            returned: 0n,
-            received: 0n,
-            paid: 0n,
-            called: false,
-            changed: change.edit === undefined ? [] : [usdtUsdc.pool],
-          });
-        },
-        120_000,
-      );
-    });
-
-    // What a swap costs the cook besides its venue's program, measured as the cook's units less those
-    // of the same cook with no swap in it, less the venue's: a Crema pool that cannot trade costs at
-    // most `SVM_SWAP_IDLE`, a pool whose last array holds the price or not.
-    describe("what a swap costs the cook besides its venue's program", () => {
-      const SKIPS: readonly {
-        name: string;
-        change: (paysA: boolean, p: Pool) => Partial<Order>;
-      }[] = [
-        {
-          name: "the price is past its limit",
-          change: (paysA, p) => ({ priceLimit: (allIn(p, paysA) * 9990n) / 10000n }),
-        },
-        {
-          name: "the pool has no liquidity",
-          change: (_, p) => ({
-            edit: {
-              address: p.pool,
-              offset: LAYOUT.crema!.liquidity,
-              bytes: Array<number>(16).fill(0),
-            },
-          }),
-        },
-        { name: "the input is dust", change: () => ({ amountIn: 1n }) },
-      ];
-      const SWAPS: readonly {
-        name: string;
-        order: () => Order;
-        p: Pool;
-        paysA: boolean;
-      }[] = [
-        {
-          name: "USDT/USDC paying USDT",
-          order: () => orderOf(DIRECTIONS[1]),
-          p: usdtUsdc,
-          paysA: true,
-        },
-        {
-          name: "USDT/USDC paying USDC",
-          order: () => orderOf(DIRECTIONS[0]),
-          p: usdtUsdc,
-          paysA: false,
-        },
-        {
-          name: "SOL/USDC paying WSOL",
-          order: () => sortedOrder(CONTROLS[1]),
-          p: sorted,
-          paysA: true,
-        },
-        {
-          name: "SOL/USDC paying USDC",
-          order: () => sortedOrder(CONTROLS[0]),
-          p: sorted,
-          paysA: false,
-        },
-      ];
-
-      // A swap that trades nothing for what the pool alone shows (its price past its limit, no
-      // liquidity, dust) is judged before the router reads a tick array: it costs no more than
-      // `SVM_SWAP_IDLE`, a pool whose last array holds the price or not.
-      it.each(
-        SWAPS.flatMap((s) =>
-          SKIPS.flatMap((skip) =>
-            (["crema", "cremaStopped"] as const).map((fn) => ({ ...s, skip, fn })),
-          ),
-        ),
-      )(
-        "$fn, $name, $skip.name: returns 0 for no more than SVM_SWAP_IDLE",
-        async ({ fn, order, skip, p, paysA }) => {
-          const { swap, router } = await besides(fn, { ...order(), ...skip.change(paysA, p) });
-          expect([swap.returned, swap.cpi === undefined]).toEqual([0n, true]);
-          expect(router).toBeLessThanOrEqual(SVM_SWAP_IDLE);
-        },
-        120_000,
-      );
-
-      it.each(["crema", "cremaStopped"])(
-        "%s: a 64-position idle scan and a 48-position fill fit the trade reserve",
-        async (fn) => {
-          const down = orderOf(DIRECTIONS[1]);
-          const { swap, router } = await besides(fn, down);
-          expect(swap.received).toBeGreaterThan(0n);
-          expect(router).toBeLessThanOrEqual(SVM_CREMA_SWAP_FIXED);
-          const idle = await besides(fn, {
-            ...down,
-            edits: [
-              tickAt(usdtUsdc, 10),
-              { address: ARRAY.get(3465)!, offset: 44 + 47 * 133, bytes: [0] },
-            ],
-          });
-          expect([idle.swap.returned, idle.swap.cpi]).toEqual([0n, undefined]);
-          expect(idle.router).toBeLessThanOrEqual(SVM_CREMA_SWAP_FIXED);
-        },
-      );
-    });
-
-    // The sorted SOL/USDC pool keeps its lower key, WSOL, as its token A, so the pair's keys and the
-    // pool's own order agree: what it trades is what it did before Crema followed the pool's order,
-    // both ways and in each function.
-    describe("the sorted SOL/USDC pool, whose token A is its lower key", () => {
-      it.each(CONTROLS)(
-        "$name: each function fills as it did",
-        async (c) => {
-          expect(sortedFrame.tokenA).toBe(WSOL);
-          const order = sortedOrder(c);
-          for (const fn of FUNCTIONS) {
-            const outcome = succeeded(
-              await cook(compiled(fn), {
-                ...order,
-                limit: sqrtAtCost(order.priceLimit, sortedFrame.fee, c.paysA),
-              }),
-            );
-            expect([fn, outcome.returned, outcome.received, outcome.paid]).toEqual([
-              fn,
-              c.fill[0],
-              c.fill[0],
-              c.fill[1],
-            ]);
-          }
-        },
-        120_000,
-      );
-
-      // The same refusals, in the router's words, on a pool that has tick arrays to send (a zero
-      // limit used to reach Crema's program, which fails the transaction without a reason), and
-      // on one whose direction has none: the empty window is skipped only for arguments it takes.
-      it.each(CONTROLS)(
-        "$name: cremaAtLimit refuses a zero limit and a floor past 64 bits, with a window or without one",
-        async (c) => {
-          const order = sortedOrder(c);
-          const limit = sqrtAtCost(order.priceLimit, sortedFrame.fee, c.paysA);
-          const swap = (change: Partial<Order>): Promise<Outcome> =>
-            cook(compiled("cremaAtLimit"), { ...order, limit, ...change });
-          expect(refused(await swap({ limit: 0n }))).toBe("Crema takes no zero limit");
-          expect(refused(await swap({ minOut: 1n << 64n }))).toBe("minOut past 64 bits");
-          const edits = noMarks(sorted, c.paysA);
-          const slot = await svmPoolSlot(loaderWith(edits), sorted.pool, c.pay);
-          expect(slot.ticks).toEqual([SYSTEM, SYSTEM, SYSTEM]);
-          const empty: Partial<Order> = { ticks: [...slot.ticks], edits };
-          expect(refused(await swap({ ...empty, limit: 0n }))).toBe("Crema takes no zero limit");
-          expect(refused(await swap({ ...empty, minOut: 1n << 64n }))).toBe("minOut past 64 bits");
-          // The same empty window with arguments it takes is skipped.
-          expect(succeeded(await swap(empty)).returned).toBe(0n);
-        },
-        120_000,
-      );
-    });
   });
 });
 

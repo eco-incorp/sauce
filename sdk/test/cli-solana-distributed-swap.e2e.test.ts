@@ -61,7 +61,6 @@ import {
   ownLimit,
   pool,
   restoreVenues,
-  SYSTEM,
   TOKEN,
   TOKEN_2022,
   USDC,
@@ -460,7 +459,6 @@ describeSvm(
         ["orca-whirlpool-sol-usdc", "Orca.Whirlpool.pool(USDC, WSOL, 4)"],
         ["cropper-sol-usdc", "Cropper.Whirlpool.pool(USDC, WSOL, 2)"],
         ["defituna-sol-usdc", "Defituna.Fusion.pool(USDC, WSOL, 4)"],
-        ["crema-sol-usdc", "Crema.CLMM.pool(USDC, WSOL, 50)"],
         ["phoenix-sol-usdc", undefined],
       ] as const) {
         const p = pool(name);
@@ -491,11 +489,20 @@ describeSvm(
       expect(listed.skipped.find((one) => one.pool === pool("byreal-sol-usdc").pool)?.why).toMatch(
         /more than one rate/,
       );
+      // Crema's program takes withdrawals only: skipped, as every swap at it is.
+      expect(listed.skipped.find((one) => one.pool === pool("crema-sol-usdc").pool)).toEqual({
+        venue: "Crema",
+        pool: pool("crema-sol-usdc").pool,
+        why: "Crema has switched off swaps",
+      });
+      expect(listed.pools.filter((one) => one.venue === "Crema")).toEqual([]);
       const text = await sauce(
         ...["pools", "--chain", "solana", "USDC", "WSOL", "--rpc-url", SOLANA_URL],
       );
       expect(text.stdout).toContain("found by key: Orca.Whirlpool.pool(USDC, WSOL, 4)");
-
+      expect(text.stdout).toContain(
+        `  Crema ${pool("crema-sol-usdc").pool}: Crema has switched off swaps`,
+      );
       // Chosen for a program that takes its pools as arguments, paying USDC within a priceLimit,
       // one pool a venue: the pools in slot order.
       const picked = ok(
@@ -512,11 +519,9 @@ describeSvm(
     }, 300_000);
 
     // Crema keeps its pair in the order its pool was created in, so USDT, the higher key, is the
-    // token A of mainnet's USDT/USDC pool, 7MPnn7…, and paying USDT its price falls. The listing
-    // finds the pool whichever order the pair is given in, prices each side by the pool's own
-    // order, and names the slot's tick arrays from its map: the two it marks paying USDC and the
-    // one paying USDT, never the arrays beside them that exist and that Crema refuses.
-    it("lists a Crema pool that keeps its higher key first, each side priced by the pool's own order and its slot the arrays its map marks", async () => {
+    // token A of mainnet's USDT/USDC pool, 7MPnn7…: the listing asks for it both ways round, and
+    // lists it as skipped whichever order the pair is given in.
+    it("lists a Crema pool that keeps its higher key first as skipped, given either order", async () => {
       restoreVenues(harness.svm);
       const p = pool("crema-usdt-usdc");
       for (const [first, second] of [
@@ -527,52 +532,10 @@ describeSvm(
           await sauce(
             ...["pools", "--chain", "solana", first, second, "--rpc-url", SOLANA_URL, "--json"],
           ),
-        ) as {
-          pools: {
-            venue: string;
-            pool: Address;
-            byKey?: string;
-            sides: { pay: string; priceLimit: string }[];
-            slots: Record<
-              string,
-              {
-                program: Address;
-                pool: Address;
-                config: Address;
-                vaultA: Address;
-                vaultB: Address;
-                extra: Address;
-                ticks: Address[];
-              }
-            >;
-          }[];
-        };
-        const found = listed.pools.find((one) => one.pool === p.pool);
-        if (found === undefined) throw new Error(`sauce pools ${first} ${second} does not list it`);
-        expect(found.venue).toBe("Crema");
-        expect(found.byKey).toBe(`Crema.CLMM.pool(${first}, ${second}, 2)`);
-        // Each side's price, fee included, as a swap's priceLimit: paying USDC, the pool's token B,
-        // the price rises; paying USDT, its token A, it falls.
-        expect(
-          Object.fromEntries(found.sides.map((side) => [side.pay, BigInt(side.priceLimit)])),
-        ).toEqual({ USDC: allIn(p, false), USDT: allIn(p, true) });
-        const slot = { program: p.program, pool: p.pool, config: p.config };
-        expect(found.slots).toEqual({
-          USDC: {
-            ...slot,
-            vaultA: p.vaultA,
-            vaultB: p.vaultB,
-            extra: p.extra,
-            ticks: [p.payB[0], p.payB[1], SYSTEM],
-          },
-          USDT: {
-            ...slot,
-            vaultA: p.vaultA,
-            vaultB: p.vaultB,
-            extra: p.extra,
-            ticks: [p.payA[0], SYSTEM, SYSTEM],
-          },
-        });
+        ) as { skipped: { venue: string; pool: Address; why: string }[] };
+        expect(listed.skipped.filter((one) => one.venue === "Crema")).toEqual([
+          { venue: "Crema", pool: p.pool, why: "Crema has switched off swaps" },
+        ]);
       }
     }, 300_000);
 

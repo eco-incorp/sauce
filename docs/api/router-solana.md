@@ -60,6 +60,10 @@ writes the same bytes itself too, because a call into `…Data` would cost it ab
 | OpenBook v2      | `opnb2LAfJYbRMAHHvqjCwQxanZn7ReEHp1k81EohpZb`  |                   | `openbookV2AtLimit`      | `openbookV2Cpi`      | `openbookV2Data`, `openbookV2LotsData`     |
 | Manifest         | `MNFSTqtC93rEfYHB6hF82sKdZpUDFWkViLByLd1k1Ms`  |                   | `manifest` (no limit)    | `manifestCpi`        | `manifestData`                             |
 
+Crema's program takes withdrawals only, so `crema`, `cremaStopped` and `cremaAtLimit` return `0` at
+every Crema pool, having moved and called nothing, and the program refuses the instruction that
+`cremaCpi` sends and `cremaData` builds.
+
 ### Arguments
 
 The forms at a price take:
@@ -79,13 +83,9 @@ orcaWhirlpool(slot: Account[], trader: Account[], amountIn, priceLimit, minOut, 
   program's state, `extra` the pool's tickmap, its ticks the tick accounts the swap may cross);
   OpenBook v2 its two oracles, the program itself for one the market has not (its `config` is the
   market's authority, `extra` its event heap, its ticks its bids, asks and the System program);
-  Manifest's `config` is the System program, which its swap takes. An Orca pool's `extra`, its oracle, must be writable at a price, where its swap is `swap_v2`, which declares it writable whatever the fee, and at its own limit for an adaptive fee and for a pool with a Token-2022 mint. Crema refuses a tick array its
-  map does not mark and Invariant takes only the ticks it crosses, so each is passed the slot's first
-  tick array and each after it until a System program. A Crema slot names only the arrays its map
-  marks, so a direction whose map marks none is three System programs there, and `crema`,
-  `cremaStopped` and `cremaAtLimit` skip the pool, returning `0`. Crema keeps its pair in the order
-  its pool was created in, not the keys': its token A is not always the lower key, and its functions
-  take the direction that pays token A, or the other, from the pool's own order.
+  Manifest's `config` is the System program, which its swap takes. An Orca pool's `extra`, its oracle, must be writable at a price, where its swap is `swap_v2`, which declares it writable whatever the fee, and at its own limit for an adaptive fee and for a pool with a Token-2022 mint. Invariant
+  takes only the ticks it crosses, so it is passed the slot's first tick array and each after it
+  until a System program.
 - **`trader`** is `[authority, source, payMint, buyMint, tokenProgram, token2022, memo]`: the
   authority that signs (the Pot, through the Kitchen), the token account paid from, the two mints,
   the SPL Token and Token-2022 programs and the memo program. Both are arrays because a function
@@ -107,17 +107,16 @@ orcaWhirlpool(slot: Account[], trader: Account[], amountIn, priceLimit, minOut, 
   fees of its own trade at a limit, and a limit computed to keep a walk inside the tick arrays a slot
   carries keeps it there however the fee moves. `0` is no limit: the program's own bound on Raydium's
   code, Orca and DefiTuna, an order at any price on Phoenix and OpenBook, and on Invariant only selling
-  token X. Cropper's and Crema's programs take no `0`; give them their own bound (`cremaAtLimit`
-  refuses a `0`, `Crema takes no zero limit`). Invariant's
+  token X. Cropper's program takes no `0`; give it its own bound. Invariant's
   program does not stop at its limit: a swap that reaches it with input left is refused (custom
   error `0x1778`), and the whole transaction with it, so there `amountIn` must fit inside the limit.
 - **`minOut`** is the least a swap that ran may deliver; below it the whole program reverts. At a
   pool's own limit it rides in the venue's own least-out field where the instruction has one
-  (Raydium's code and the whirlpools' `other_amount_threshold`, Crema's `amount_limit`, Manifest's
-  `out_atoms`), so the venue refuses a swap below it itself; Phoenix's, Invariant's and OpenBook's
-  recipient balance is held to it.
-- **`recipient`** is the token account the output lands in; Crema and Phoenix pay only into the
-  authority's own.
+  (Raydium's code and the whirlpools' `other_amount_threshold`, Manifest's `out_atoms`), so the venue
+  refuses a swap below it itself; Phoenix's, Invariant's and OpenBook's recipient balance is held to
+  it.
+- **`recipient`** is the token account the output lands in; Phoenix pays only into the authority's
+  own.
 
 ### The Stopped form
 
@@ -125,20 +124,18 @@ Each of the eight concentrated-liquidity functions also has a Stopped form, the 
 limit held to a `stop` as well. The stop's low 192 bits are a tighter `priceLimit`, and the swap
 takes the lower of the two (`0` none). Bits 192 to 223 carry a start bound, a tick: the swap skips
 the pool if its price has moved further than that from the stop. A bound past every tick the walk's
-way skips the pool whatever its price: `1` paying the pool's lower-key token (on Crema, its token A,
-whichever key it is), `2^32 - 1` paying the other.
+way skips the pool whatever its price: `1` paying the pool's lower-key token, `2^32 - 1` paying the
+other.
 
-On Raydium's code and Crema, bits 224 to 255 carry a deep tick (`0` none). Their swap at a price
-stops where the furthest tick array its slot gives begins, because past that array's last
-initialized tick their program fails the whole transaction. A deep tick is that last initialized
-tick that way, which the `sauce` command reads from the array; the swap then walks on into the
-array, to a tick inside it. The Stopped form reads the tick where the command read it, in a fixed
-array (Raydium's code), a dynamic one (Byreal's) or Crema's, and checks it there. A tick no longer
-initialized leaves the swap where it would have stopped. A place that holds another tick reverts
-(`deep: the tick array is not laid out as Raydium's`, or `Crema's`), and so does a tick no array
-of the slot holds; Crema's pool that its own state rules out (no liquidity, a price already at or
-past its limit, dust) is skipped before either is read. A tick is read as the window reads ticks,
-its sign bit flipped.
+On Raydium's code, bits 224 to 255 carry a deep tick (`0` none). Its swap at a price stops where the
+furthest tick array its slot gives begins, because past that array's last initialized tick its
+program fails the whole transaction. A deep tick is that last initialized tick that way, which the
+`sauce` command reads from the array; the swap then walks on into the array, to a tick inside it.
+The Stopped form reads the tick where the command read it, in a fixed array (Raydium's code) or a
+dynamic one (Byreal's), and checks it there. A tick no longer initialized leaves the swap where it
+would have stopped. A place that holds another tick reverts
+(`deep: the tick array is not laid out as Raydium's`), and so does a tick no array of the slot
+holds. A tick is read as the window reads ticks, its sign bit flipped.
 
 ```text
 orcaWhirlpoolStopped(slot: Account[], trader: Account[], amountIn, priceLimit, minOut, recipient: Account, stop): Uint256
@@ -160,12 +157,9 @@ itself as the pool is a missing slot, which is skipped.
 
 A pool that cannot trade for its own state is skipped before its pair is looked at, and returns `0`
 whatever pair it was given; among those cases are no input (before even the pool's owner), a paused
-pool or one whose swaps are off, and a Stopped form's start bound its price has passed. Crema's pair
-is checked before its price or its liquidity can skip the swap, and before its tick arrays are
-scanned, so a pool that is not the pair is refused even where it is idle or its window has no room.
-`cremaAtLimit` refuses a limit of `0` (`Crema takes no zero limit`) and a floor past 64 bits
-(`minOut past 64 bits`) whatever the window holds, as it refuses a limit past 128 bits; only what it
-skips first (no input, a paused pool) escapes them.
+pool or one whose swaps are off, and a Stopped form's start bound its price has passed. So is every
+Crema pool: once the program and the owner match, `crema`, `cremaStopped` and `cremaAtLimit` return
+`0` whatever pair, limit or floor they were given.
 
 A failed call into another program fails the whole Solana transaction and cannot be caught, so a
 function that takes a slot checks before anything moves and returns `0`, having moved nothing, for a
@@ -433,15 +427,6 @@ every account they lay out.
 Stabble CLMM runs Raydium's code and its forms cost what Raydium's do. The forms' cost does not grow
 with the ticks a swap crosses; the venue's does, as [compute](../concepts/solana-model.md#compute)
 explains.
-
-Crema's forms at a price add one cost the others lack: they read the slot's last tick array, a
-position at a time from the array's far end toward the price, to place the window's last safe tick
-(`cremaStop`). Each read is about 3,200 to 3,500 units and there are at most 64, so a swap there
-costs up to about 220,000 units more than another venue's, wherever the price lies when the cook
-lands. A pool whose own state rules out a trade (no liquidity, its price already at or past the
-limit, an input too small to buy a unit) is judged before that scan and costs about what another
-venue's does. `cremaAtLimit` reads no array. `sauce tx` charges a Crema swap what it charges every
-venue's swap, so it does not reserve the scan: a plan near the compute cap can run out of units.
 
 ## Exact input
 
