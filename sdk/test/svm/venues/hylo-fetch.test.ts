@@ -16,7 +16,11 @@ import {
   USDC_PAIR_ACCOUNT,
   USDC_USD_PYTH_FEED,
 } from "../../../src/svm/venues/hylo/index.js";
-import type { HyloMintState, HyloPoolConfig } from "../../../src/svm/venues/hylo/index.js";
+import type {
+  HyloLiveState,
+  HyloMintState,
+  HyloPoolConfig,
+} from "../../../src/svm/venues/hylo/index.js";
 import type { AccountBytesMap } from "../../../src/svm/venues/types.js";
 import { fixtureBytesMap, fixtureLoader, loadFixtures } from "../fixtures.js";
 
@@ -90,6 +94,16 @@ describe("hylo quote helpers keep the signatures the export has always had", () 
     const live = liveStateFrom(fixtureBytesMap(fixtures));
     // The redeem pays at par less its 20 bps fee: 1e6 in pays 998000, whatever the scale is.
     expect(hyloRedeemOut(live, 7n, 1_000_000n)).toBe(998_000n);
+  });
+
+  it("takes a redeem state with no mint fee exponent, which the mint's state adds to it", () => {
+    // The mint fee's exponent is the mint's alone: a redeem state without it still satisfies
+    // HyloLiveState, so a caller that builds one itself is not asked for the field.
+    const full = liveStateFrom(fixtureBytesMap(fixtures));
+    const { mintFeeExpByte: _mintFeeExpByte, ...redeem } = full;
+    const live: HyloLiveState = redeem;
+    expect(hyloRedeemOut(live, 7n, 1_000_000n)).toBe(998_000n);
+    expect(hyloRedeemCapacity(live, 7n)).toBe(hyloRedeemCapacity(full, 7n));
   });
 });
 

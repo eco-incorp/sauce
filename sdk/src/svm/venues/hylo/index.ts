@@ -468,7 +468,6 @@ export interface HyloMintState {
 export interface HyloLiveState extends HyloMintState {
   reserveFloorBits: bigint; // the reserve floor's mantissa, N6 when reserveFloorExpByte is RESERVE_FLOOR_EXP_BYTE
   reserveFloorExpByte: number; // the floor's exponent as its raw i8 byte
-  mintFeeExpByte: number; // the mint fee's exponent as its raw i8 byte
   redeemFeeBits: bigint; // N4, the redeem's fee (feeBits is the mint's)
   redeemFeeExpByte: number;
   parToleranceBits: bigint; // N9, the par band's half-width
@@ -481,7 +480,12 @@ export interface HyloLiveState extends HyloMintState {
   stablecoinFeeVaultBalance: bigint;
 }
 
-export function liveStateFrom(state: AccountBytesMap): HyloLiveState {
+/** The live state the mint quote needs: the redeem's, plus the mint fee's exponent (read fresh). */
+export interface HyloMintLiveState extends HyloLiveState {
+  mintFeeExpByte: number; // the mint fee's exponent as its raw i8 byte
+}
+
+export function liveStateFrom(state: AccountBytesMap): HyloMintLiveState {
   const pair = state[USDC_PAIR_ACCOUNT];
   const pyth = state[USDC_USD_PYTH_FEED];
   const vault = state[USDC_COLLATERAL_VAULT];
@@ -546,7 +550,7 @@ export function hyloMintOut(live: HyloMintState, _priceScale: bigint, x: bigint)
  * under u64 beside both the hyUSD supply and the virtual supply, whichever is larger; the capacity is at
  * most U64.
  */
-export function hyloMintCapacity(live: HyloLiveState, priceScale: bigint): bigint {
+export function hyloMintCapacity(live: HyloMintLiveState, priceScale: bigint): bigint {
   if (live.feeBits >= N4_ONE) return 0n;
   if (live.mintFeeExpByte !== MINT_FEE_EXP_BYTE) return 0n;
   if (!parAndConfidenceOk(live, priceScale)) return 0n;
