@@ -147,9 +147,9 @@ The package pins one compiler and ships the engines that compiler pairs with
   an engine paired with another compiler, naming the one it needs
   ([Which engine runs a program](../api/compiler.md#which-engine-runs-a-program)).
 
-## Moving to the next SDK release
+## Moving to SDK 1.3.1
 
-The next release names the installed engine for every Pot of the current Kitchen, fixed-Router and
+SDK 1.3.1 names the installed engine for every Pot of the current Kitchen, fixed-Router and
 Shared Pots included. Until now `potEngine`, the `sauce` command and the MCP server named the engine
 built for the Router a fixed-Router or Shared Pot was minted with: one minted on kitchen-evm 1.4.0's
 or 1.5.0's Router cooked on engine 1.4.0 or 1.5.0. Engine 1.5.2 cooks those Pots too, so they now
@@ -215,8 +215,8 @@ address is one no Kitchen of that release deploys to.
   swap at HyperSwap V3, use a Pot minted after the switch, under a fresh salt (`--salt <label>`).
   A fixed-Router or Shared Pot keeps its Router for good, and runs only on the engine built for it:
   library code that cooks one names `potEngine(client, pot)` from `/evm/engine`, never
-  `v12EngineAddress()`. This is SDK 1.2.0's rule; the next release names the installed engine for
-  every Pot of the current Kitchen ([Moving to the next SDK release](#moving-to-the-next-sdk-release)).
+  `v12EngineAddress()`. This is SDK 1.2.0's rule; SDK 1.3.1 names the installed engine for
+  every Pot of the current Kitchen ([Moving to SDK 1.3.1](#moving-to-sdk-131)).
   `sauce pot` and `sauce_pot` say which Router a deployed Pot runs.
 - **Which Pot `--owner` and `--wallet` mean.** Online, an owner who already has a deployed Pot at
   that salt from an earlier release whose engine runs this SDK's programs (kitchen-evm 1.3.0's)
