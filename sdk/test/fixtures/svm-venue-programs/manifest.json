@@ -71,15 +71,6 @@
       "file": "defituna.so.gz"
     },
     {
-      "name": "crema",
-      "programId": "CLMM9tUoggJu2wagPkkqs9eFG4BWhVBZWkP1qv3Sp7tR",
-      "programData": "57uurAYB33adABQ2yTvSBdhNV8jChDs6yqkxwur4Svgd",
-      "lastDeploySlot": "169658954",
-      "size": 2246688,
-      "sha256": "c915abcd179507f611b7dd4d1fdf7c640c7cf443824f61738ae8b6ccfc029034",
-      "file": "crema.so.gz"
-    },
-    {
       "name": "phoenix",
       "programId": "PhoeNiXZ8ByJGLkxNfZRnkUfjvmuYqLR89jjFHGqdXY",
       "programData": "2myyNegEA6pjAHmmEsJC6JdYhW51gwxQW7ZCTWvwaKTk",

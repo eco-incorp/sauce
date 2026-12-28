@@ -184,7 +184,6 @@ export const windowStop = (
     raydium: { tick: 269, price: 253 },
     whirlpool: { tick: 81, price: 65 },
     defituna: { tick: 183, price: 167 },
-    crema: { tick: 206, price: 190 },
   }[
     ["raydium-clmm", "pancakeswap-clmm", "byreal", "stabble-clmm"].includes(p.venue)
       ? "raydium"
@@ -222,22 +221,6 @@ export const windowStop = (
           }
           if (at !== 0 && le(far.data, at, 16) !== 0n) stop = far.start + offset * spacing;
         }
-      }
-    }
-  } else if (layout.tick === 206) {
-    const spacing = Number(le(data, 168, 2));
-    const span = 64 * spacing;
-    const passed = ticks.filter((at) => at !== SYSTEM);
-    const array = BYTES.get(passed[passed.length - 1]!)!;
-    const start = -443636 + (443636 % spacing) + Number(le(array, 8, 2)) * span;
-    if (down ? start + span <= tick : start > tick) {
-      stop = down ? start + span : start;
-    } else {
-      const here = Math.floor((tick - start) / spacing);
-      for (let n = 0; n < 64 && stop === undefined; n++) {
-        const offset = down ? n : 63 - n;
-        if (down ? offset > here : offset <= here) break;
-        if (array[44 + offset * 133] === 1) stop = start + offset * spacing;
       }
     }
   } else {

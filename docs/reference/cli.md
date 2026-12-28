@@ -1267,17 +1267,18 @@ simulate --block to run on the prices priceLimit was taken from.
 
 On Solana: every pool of the pair at each venue whose swap takes a price limit that stops
 it (Raydium CLMM, PancakeSwap CLMM, Byreal, Stabble CLMM, Orca Whirlpools, Cropper,
-DefiTuna, Crema, and Phoenix's markets), found with getProgramAccounts on each venue's
+DefiTuna, and Phoenix's markets), found with getProgramAccounts on each venue's
 program. For each: its fee, liquidity and price both ways with the fee and as a swap's
 priceLimit, how a program finds it by key (Orca.Whirlpool.pool(USDC, WSOL, 4)) where its
 venue finds pools by key, and its slot paying each token: the nine accounts a swap at it
 takes (program, pool, config, the two vaults, one more account its swap takes, three tick
 arrays), each unused one the System program. A pool the distributed swap skips is listed as
-skipped with why. A token is a symbol the chain registers (SOL for WSOL), or a mint. --pay
-chooses the pools a swap paying that token takes (within --price-limit, one a venue with
---per-venue, --slots of them) and prints them in slot order for main's --args (the System
-program for a slot with none), and their slots as accounts. A venue it could not read leaves
-the listing partial: a note says which, and the command exits 1.
+skipped with why, every Crema pool among them: Crema's program takes withdrawals only, so
+a swap there returns 0. A token is a symbol the chain registers (SOL for WSOL), or a mint.
+--pay chooses the pools a swap paying that token takes (within --price-limit, one a venue
+with --per-venue, --slots of them) and prints them in slot order for main's --args (the
+System program for a slot with none), and their slots as accounts. A venue it could not read
+leaves the listing partial: a note says which, and the command exits 1.
 
 Examples:
   sauce pools --chain base USDC WETH

@@ -283,9 +283,10 @@ export async function svmClmmSlot(
   }
   if (venue.layout === "crema") {
     const cfg = await fetchCremaPoolConfig(load, pool);
-    // Crema refuses a tick array its map does not mark, and `cpiCrema` passes the slot's leading
-    // arrays up to the first System program: an array past the readable prefix, or past the arrays
-    // the map marks (the window pads with arrays that exist and that it does not), is that sentinel.
+    // Crema's swap refuses a tick array its map does not mark, so the slot names only the marked
+    // ones, for a caller that builds the instruction itself (`cremaCpi`): an array past the readable
+    // prefix, or past the arrays the map marks (the window pads with arrays that exist and that it
+    // does not), is the System program.
     const { tickArrays, readable, marked } = paysA ? cfg.windows.aToB : cfg.windows.bToA;
     const ticks = tickArrays.map((array, index) =>
       index < Math.min(readable, marked) ? array : SYSTEM,

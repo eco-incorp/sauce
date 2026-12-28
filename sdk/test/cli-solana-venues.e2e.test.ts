@@ -170,13 +170,6 @@ const KITCHEN = address(v12SvmKitchenProgramId());
 const ENGINE = address(v12SvmEngineProgramId());
 /** USDC is the higher-key token of the pair: paying it, the pools' price rises. */
 const PAYS_LOWER = key(USDC) < key(WSOL);
-/**
- * Where a pool's own direction is not the keys' (`allIn`'s `paysA`: paying the pool's token A), by
- * pool. Crema keeps its pair in creation order, and mainnet's USDT/USDC pool holds USDT, the higher
- * key, as its token A, so paying USDC is its token B to A and its price rises. Every other pool of
- * the matrix keeps its pair by key.
- */
-const POOL_PAYS_A: Readonly<Record<string, boolean>> = { "crema-usdt-usdc": false };
 /** Meteora DLMM's program and its SOL/USDC pool, whose fixture holds the bins its swap walks. */
 const DLMM = address("LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo");
 const DLMM_POOL = address("5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6");
@@ -543,8 +536,6 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
     ["Stabble.CLMM", "stabble-clmm-usdc-usdt", USDT],
     ["Cropper.Whirlpool", "cropper-sol-usdc", WSOL],
     ["Defituna.Fusion", "defituna-sol-usdc", WSOL],
-    ["Crema.CLMM", "crema-sol-usdc", WSOL],
-    ["Crema.CLMM", "crema-usdt-usdc", USDT],
   ] as const)(
     "%s.swap at %s, given only the pool and the mint bought, lands what it bought in the Pot",
     async (namespace, name, buy) => {
@@ -555,15 +546,8 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
           `  return ${namespace}.swap(pool, USDC, buy, amountIn, priceLimit, 1);\n}\n`,
       );
       const p = pool(name);
-      // A pool dumped after the fixture's own slot (the manifest says when), 7MPnn7… among them, is
-      // one Crema refuses at an earlier clock (InvalidTime): the bank's clock goes past the dump.
-      const clock = harness.svm.getClock();
-      if (p.unixTimestamp !== undefined && clock.unixTimestamp <= BigInt(p.unixTimestamp)) {
-        clock.unixTimestamp = BigInt(p.unixTimestamp) + 60n;
-        harness.svm.setClock(clock);
-      }
       const amount = 5n * 10n ** 6n;
-      const priceLimit = (allIn(p, POOL_PAYS_A[name] ?? key(USDC) < key(buy)) * 10003n) / 10000n;
+      const priceLimit = (allIn(p, key(USDC) < key(buy)) * 10003n) / 10000n;
       const args = ["--args", p.pool, buy, String(amount), String(priceLimit)];
       const mint = harness.svm.getAccount(buy);
       if (!mint.exists) throw new Error(`the fixture has no mint ${buy}`);
@@ -589,41 +573,67 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
     },
     300_000,
   );
-  it("cooks three Crema sites within the cap and moves tokens only at the two admitted sites", async () => {
+  // Crema's program takes withdrawals only: a swap it is sent fails the whole transaction, so the
+  // router skips a Crema pool. The bank holds no Crema program, so a call into one would fail here.
+  it("skips a Crema pool that comes first and offers the pool after it the whole budget", async () => {
     restoreVenues(harness.svm);
-    const sol = pool("crema-sol-usdc");
-    const usd = pool("crema-usdt-usdc");
-    const clock = harness.svm.getClock();
-    clock.unixTimestamp = BigInt(Math.max(manifest.unixTimestamp, usd.unixTimestamp ?? 0)) + 60n;
-    harness.svm.setClock(clock);
     const file = program(
-      "three-crema",
-      `
-      function main(sol: Address, usd: Address, solLimit: Uint256, usdLimit: Uint256): Uint256 {
-        const a = Crema.CLMM.swap(sol, USDC, WSOL, 5000000, solLimit, 0);
-        const b = Crema.CLMM.swap(sol, USDC, WSOL, 5000000, solLimit, 0);
-        const c = Crema.CLMM.swap(usd, USDC, USDT, 5000000, usdLimit, 0);
-        return (a > 0 ? 1 : 0) + (b > 0 ? 2 : 0) + (c > 0 ? 4 : 0);
-      }`,
+      "crema-then-orca",
+      "function main(crema: Address, orca: Address, budget: Uint256, priceLimit: Uint256): { first: Uint256; second: Uint256; spent: Uint256 } {\n" +
+        "  const before = pot.USDC;\n" +
+        "  const first = Crema.CLMM.swap(crema, USDC, WSOL, budget, priceLimit, 0);\n" +
+        "  const second = Orca.Whirlpool.swap(orca, USDC, WSOL, budget - (before - pot.USDC), priceLimit, 0);\n" +
+        "  return { first, second, spent: before - pot.USDC };\n}\n",
     );
-    const args = [
-      "--args",
-      sol.pool,
-      usd.pool,
-      String((allIn(sol, false) * 103n) / 100n),
-      String((allIn(usd, false) * 10003n) / 10000n),
-    ];
-    const out = json(await simulate(file, ...args));
-    expect(out.ok).toBe(true);
-    expect(Number(out.computeUnits)).toBeLessThanOrEqual(SVM_COOK_UNITS);
-    const stops = out.computeStops as { skipped: boolean; idle?: boolean }[];
-    expect(stops).toHaveLength(3);
-    expect(stops.filter((stop) => stop.skipped)).toHaveLength(1);
-    expect(stops.some((stop) => stop.idle)).toBe(false);
-    expect(Number(out.returned)).toBe(
-      stops.reduce((mask, stop, i) => mask | (stop.skipped ? 0 : 1 << i), 0),
+    const crema = pool("crema-sol-usdc");
+    const orca = pool("orca-whirlpool-sol-usdc");
+    expect(harness.svm.getAccount(crema.program).exists).toBe(false);
+    const budget = 20n * 10n ** 6n;
+    // Past both pools' prices, so the Crema pool is not skipped for its price.
+    const priceLimit = [priceAbove(crema.name), priceAbove(orca.name)].reduce((a, b) =>
+      a > b ? a : b,
     );
-  });
+    const args = ["--args", crema.pool, orca.pool, String(budget), String(priceLimit)];
+    const held = harness.svm.getAccount(potWsol).exists ? tokenAmount(harness, potWsol) : 0n;
+    const before = tokenAmount(harness, potUsdc);
+    const untouched = [tokenAmount(harness, crema.vaultA), tokenAmount(harness, crema.vaultB)];
+
+    const simulated = json(await simulate(file, ...args));
+    expect(simulated).toMatchObject({
+      ok: true,
+      computeStops: [
+        {
+          venue: "Crema",
+          pool: crema.pool,
+          skipped: true,
+          idle: true,
+          share: 0,
+          why: "Crema has switched off swaps",
+        },
+        { venue: "Orca Whirlpools", pool: orca.pool, skipped: false, held: false },
+      ],
+    });
+    expect((simulated.computeStops as object[])[1]).not.toHaveProperty("why");
+    const returned = simulated.returned as { first: string; second: string; spent: string };
+    expect([returned.first, returned.spent]).toEqual(["0", String(budget)]);
+    // The text names why.
+    const text = await sauce(
+      ...["simulate", file, "--chain", "solana", "--rpc-url", SOLANA_URL],
+      ...["--owner", owner.signer.address, ...args],
+    );
+    expect(text.stdout + text.stderr).toContain(
+      `pool ${crema.pool} (main's argument crema) is skipped: Crema has switched off swaps`,
+    );
+
+    expect(json(await run(file, ...args))).toMatchObject({ cook: { status: "success" } });
+    const bought = tokenAmount(harness, potWsol) - held;
+    expect(bought).toBeGreaterThan(0n);
+    expect(BigInt(returned.second)).toBe(bought);
+    expect(tokenAmount(harness, potUsdc)).toBe(before - budget);
+    expect([tokenAmount(harness, crema.vaultA), tokenAmount(harness, crema.vaultB)]).toEqual(
+      untouched,
+    );
+  }, 300_000);
 
   it("finds each venue's pool by its key, and skips a key with no pool, given --args alone", async () => {
     restoreVenues(harness.svm);

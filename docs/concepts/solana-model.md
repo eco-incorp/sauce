@@ -182,14 +182,16 @@ for each run, and its walk once: every run walks the same way to the same limit,
 the last one left the price. Where the count is a value or a negative number, or is more runs than
 one cook pays for (so the program must leave the loop sooner, at a `break`), how many units the
 swap leaves the others is known only as the cook runs, so no pool is held: every swap is the plain
-one, and the command says so (`noComputeStops`).
+one, and the command says so (`noComputeStops`). A loop over a Crema pool, given by key or by
+address, is the exception where its count is not written out: its swap only ever skips, so the other
+pools are held as usual.
 
 A held or skipped pool's swap is compiled to its Stopped form, its `stop` a tighter `priceLimit`
 the command finds with the router's own arithmetic, and the start bound three tick-spacing
 positions past the pool's price then.
 
-On Raydium's code and Crema a swap at a price stops where the furthest tick array its slot gives
-begins, since past that array's last initialized tick their program fails the transaction. Where a
+On Raydium's code a swap at a price stops where the furthest tick array its slot gives
+begins, since past that array's last initialized tick its program fails the transaction. Where a
 pool's limit takes its walk past there, the command reads that array, prices the walk on to a tick
 inside its last initialized tick that way, and compiles the swap to its Stopped form with that tick,
 its deep tick, held or not. The Stopped form reads the tick in its array and checks it there before

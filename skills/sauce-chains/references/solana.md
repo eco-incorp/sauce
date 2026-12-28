@@ -73,6 +73,8 @@ Pot's, are derived when the cook is built (`sauce-swaps`).
 | `Phoenix.Market` | Phoenix | `PhoeNiXZ8ByJGLkxNfZRnkUfjvmuYqLR89jjFHGqdXY` | by its address |
 | `Meteora.DLMM` | Meteora DLMM | `LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo` | by its address |
 
+Crema's program takes withdrawals only, so a swap at `Crema.CLMM` returns 0.
+
 `Meteora.DLMM`'s swap is an exact input, its venue's own with no price limit:
 `Meteora.DLMM.swap(pool, tokenIn, tokenOut, amountIn, minOut)` pays all of `amountIn` or
 fails the cook, and reverts below `minOut`.

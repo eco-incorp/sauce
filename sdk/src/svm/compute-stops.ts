@@ -22,11 +22,12 @@
  *
  * The walk is the router's own: the pool's limit for `priceLimit` and its fee, and no further than its
  * window, the last tick its slot's tick arrays let it reach (`router.svm.js`, "The window a swap at a
- * price walks"). On Raydium's code and Crema the window ends where the furthest of those arrays
+ * price walks"). On Raydium's code the window ends where the furthest of those arrays
  * begins; a walk its limit takes past there goes on to that array's last initialized tick that way,
  * its deep tick, which its stop carries, and its swap is compiled to the Stopped form for it, held or
- * not (`router.svm.js`, "Held to a stop", reads the tick there and checks it). Nothing here reads a
- * cluster: the caller hands it the accounts.
+ * not (`router.svm.js`, "Held to a stop", reads the tick there and checks it). A Crema pool is idle
+ * whatever it holds, its program taking withdrawals only: the router skips it, and it is given no
+ * units. Nothing here reads a cluster: the caller hands it the accounts.
  */
 import { getAddressDecoder, getAddressEncoder, type Address } from "@solana/kit";
 
@@ -61,7 +62,8 @@ export type SvmStopLayout = "raydium" | "whirlpool" | "defituna" | "crema";
  * two measured walks, on the venues' own programs as mainnet runs them; the router suite holds both
  * to those programs (`test/std/router/svm.e2e.test.ts`, "the cost table holds to its program"), so a
  * program upgrade that moves them fails it. A whirlpool with an adaptive fee, which pays per step of
- * its volatility too, is not priced here: the router skips it at a price.
+ * its volatility too, is not priced here: the router skips it at a price. Nothing is charged by
+ * Crema's row: its program takes withdrawals only, and the router skips every Crema swap.
  */
 export interface SvmSwapCost {
   readonly base: number;
@@ -99,7 +101,11 @@ export const SVM_SWAP_FIXED = 255_000;
 export const SVM_SWAP_IDLE = 120_000;
 /** The router's work when a key finds no pool. */
 export const SVM_SWAP_SKIPPED = 20_000;
-/** The router's work when a Crema swap can scan its slot's last tick array, up to 64 positions. */
+/**
+ * The router's work when a Crema swap ran, scanning its slot's last tick array, up to 64 positions.
+ * Nothing is reserved at it: the router skips every Crema swap, Crema's program taking withdrawals
+ * only.
+ */
 export const SVM_CREMA_SWAP_FIXED = 380_000;
 /** A swap held to `svmSkipStop`: its Stopped form returns before scanning or calling the venue. */
 export const SVM_SWAP_PINNED = 15_000;
@@ -157,7 +163,7 @@ export interface SvmWalk {
   /** Its window's last safe tick, as the router reads it. */
   readonly window: number;
   /**
-   * On Raydium's code and Crema, where the walk goes on past `window` into the furthest tick array
+   * On Raydium's code, where the walk goes on past `window` into the furthest tick array
    * its slot gives that way: that array's last initialized tick that way, which its stop carries
    * (`SvmComputeStop.deepTick`). Absent where the walk ends inside its window.
    */
@@ -332,13 +338,13 @@ export function svmTickArray(
 const floorDiv = (a: number, b: number): number => Math.floor(a / b);
 
 /**
- * The window's last safe tick, as the router reads it (`raydiumStop`, `cremaStop`, `whirlpoolStop`),
- * absent where the swap has no room to walk; and on Raydium's code and Crema, where the furthest
- * array the slot gives that way lies past the price, that array's last initialized tick that way
- * (`deep`), which a Stopped form's stop walks the window on to (`raydiumDeep`, `cremaDeep`).
+ * The window's last safe tick, as the router reads it (`raydiumStop`, `whirlpoolStop`), absent where
+ * the swap has no room to walk; and on Raydium's code, where the furthest array the slot gives that
+ * way lies past the price, that array's last initialized tick that way (`deep`), which a Stopped
+ * form's stop walks the window on to (`raydiumDeep`).
  */
 function windowStop(
-  layout: SvmStopLayout,
+  layout: Exclude<SvmStopLayout, "crema">,
   tick: number,
   spacing: number,
   arrays: readonly (SvmTickArray | undefined)[],
@@ -352,18 +358,11 @@ function windowStop(
     return { window: first + 2 * span + 87 * spacing };
   }
   let far: SvmTickArray | undefined;
-  if (layout === "crema") {
-    far = [...arrays].reverse().find((array) => array !== undefined);
-  } else {
-    for (const array of arrays) {
-      if (array === undefined) continue;
-      const ahead = down ? array.start <= tick : array.start + array.span > tick;
-      if (
-        ahead &&
-        (far === undefined || (down ? array.start < far.start : array.start > far.start))
-      )
-        far = array;
-    }
+  for (const array of arrays) {
+    if (array === undefined) continue;
+    const ahead = down ? array.start <= tick : array.start + array.span > tick;
+    if (ahead && (far === undefined || (down ? array.start < far.start : array.start > far.start)))
+      far = array;
   }
   if (far === undefined) return {};
   // Past the price: where it begins, and its last initialized tick that way. Holding it: that tick
@@ -417,15 +416,14 @@ export function svmOwnLimit(priceLimit: bigint, fee: bigint, paysA: boolean): bi
 }
 
 /**
- * Whether the router skips `pool` before calling its venue (`swapRaydium`, `swapWhirlpool`,
- * `swapCrema`): swaps switched off or a fee that is more than one rate on Raydium's code, an adaptive
- * fee on a whirlpool, a paused Crema pool.
+ * Whether the router skips `pool` before calling its venue (`swapRaydium`, `swapWhirlpool`): swaps
+ * switched off or a fee that is more than one rate on Raydium's code, an adaptive fee on a
+ * whirlpool.
  */
-function skipped(layout: SvmStopLayout, pool: Uint8Array): boolean {
+function skipped(layout: Exclude<SvmStopLayout, "crema">, pool: Uint8Array): boolean {
   if (layout === "raydium")
     return ((pool[389] ?? 0) & 16) !== 0 || le(pool, 393, 4) !== 0n || le(pool, 1096, 16) !== 0n;
   if (layout === "whirlpool") return le(pool, 41, 2) !== le(pool, 43, 2);
-  if (layout === "crema") return (pool[747] ?? 0) !== 0;
   return false;
 }
 
@@ -440,8 +438,9 @@ function bought(liquidity: bigint, from: bigint, to: bigint, down: boolean): big
 
 /**
  * How far `pool`'s swap walks, held by nothing but its limit and its window, its cost and output: on
- * Raydium's code and Crema, on into the furthest tick array its slot gives where its limit takes it
- * past the window (`SvmWalk.deep`), as its Stopped form walks with the deep tick its stop carries.
+ * Raydium's code, on into the furthest tick array its slot gives where its limit takes it past the
+ * window (`SvmWalk.deep`), as its Stopped form walks with the deep tick its stop carries. None for a
+ * Crema pool: the router skips every one.
  */
 export function svmPoolWalk(pool: SvmStopPool): SvmWalk {
   const layout = SVM_CLMM_LAYOUT[pool.layout];
@@ -449,23 +448,24 @@ export function svmPoolWalk(pool: SvmStopPool): SvmWalk {
   const spacing = Number(le(pool.pool, SPACING_AT[pool.layout], 2));
   const liquidity = le(pool.pool, layout.liquidity, 16);
   const price = le(pool.pool, layout.price, 16);
-  const cost = svmSwapCost(pool.program);
-  const arrays = pool.arrays.map((data) => svmTickArray(pool.layout, data, spacing));
-  const down = pool.paysA;
-  const { window, deep } = windowStop(pool.layout, tick, spacing, arrays, down);
-  const none = (): SvmWalk => ({
+  const none = (window = tick): SvmWalk => ({
     liquidity,
     tick,
     spacing,
-    window: window ?? tick,
+    window,
     limitTick: tick,
     crossed: [],
     units: 0,
     output: 0n,
     none: true,
   });
+  if (pool.layout === "crema") return none();
+  const cost = svmSwapCost(pool.program);
+  const arrays = pool.arrays.map((data) => svmTickArray(pool.layout, data, spacing));
+  const down = pool.paysA;
+  const { window, deep } = windowStop(pool.layout, tick, spacing, arrays, down);
   if (window === undefined || liquidity === 0n || spacing === 0 || skipped(pool.layout, pool.pool))
-    return none();
+    return none(window);
   // The router's room: a tick inside the window's edge, the deep tick where there is one, measured
   // from the price's own tick, or none.
   const edge = deep ?? window;
@@ -533,12 +533,13 @@ function charged(pool: SvmStopPool, n: number): number {
   return cost.base * (pool.runs ?? 1) + cost.tick * (n + SVM_HEADROOM_TICKS);
 }
 
-/** Router units for a trading swap: Crema reserves its scan, and a key with no pool its skip. */
+/**
+ * Router units for a swap that runs: a key with no pool costs its skip, and a Crema pool, which the
+ * router always skips, what a pool pinned to a skip does.
+ */
 export function svmSwapRouterUnits(pool: SvmStopPool | undefined): number {
   if (pool === undefined) return SVM_SWAP_SKIPPED;
-  return pool.layout === "crema" && pool.arrays[0] !== undefined
-    ? SVM_CREMA_SWAP_FIXED
-    : SVM_SWAP_FIXED;
+  return pool.layout === "crema" ? SVM_SWAP_PINNED : SVM_SWAP_FIXED;
 }
 
 /**
@@ -936,22 +937,33 @@ export async function svmProgramStops(
   pinned?: FrozenPins,
   ranked = true,
 ): Promise<SvmProgramStops | undefined> {
-  // Each swap that runs, with how many times: once outside a loop, never in a loop that never does.
-  const runsOf = (derive: string): number | null =>
-    program.stoppableRuns !== undefined && Object.hasOwn(program.stoppableRuns, derive)
-      ? program.stoppableRuns[derive]!
-      : 1;
-  const values = (program.stoppable ?? [])
-    .map((derive) => ({ name: derive, derive, runs: runsOf(derive) }))
-    .filter((value) => value.runs !== 0);
-  if (values.length === 0) return undefined;
-  const unheldRuns = program.unheldRuns ?? [];
   const derived = Object.entries(program.derivedAccounts ?? {});
   /** The account the cook gives the part `name` of the slot of `pool` paying `token`. */
   const part = (pool: string, token: string, name: string): string | undefined => {
     const at = derived.find(([, derive]) => derive === `slot:${pool}:${token}.${name}`)?.[0];
     return at === undefined ? undefined : accounts[at];
   };
+  // Each swap that runs, with how many times: once outside a loop, never in a loop that never does.
+  // A loop over a Crema pool, given by key or by address, whose count is not written out counts as
+  // one skip: the router only ever skips it, so it takes no units from the venues' swaps beyond that
+  // skip each run, and a cook that runs out of units all the same is measured and tightened as any
+  // other.
+  const runsOf = (derive: string): number | null => {
+    if (program.stoppableRuns === undefined || !Object.hasOwn(program.stoppableRuns, derive))
+      return 1;
+    const runs = program.stoppableRuns[derive]!;
+    const [, pool, token] = derive.split(":") as [string, string, string];
+    // A key names its venue, pool or none (an empty slot names the System program); an address is
+    // Crema's by its owner.
+    const crema =
+      pool.startsWith("Crema.CLMM(") || part(pool, token, "program") === CREMA_PROGRAM_ID;
+    return runs === null && crema ? 1 : runs;
+  };
+  const values = (program.stoppable ?? [])
+    .map((derive) => ({ name: derive, derive, runs: runsOf(derive) }))
+    .filter((value) => value.runs !== 0);
+  if (values.length === 0) return undefined;
+  const unheldRuns = program.unheldRuns ?? [];
   /** No stop for any swap, for `value`'s runs. */
   const unbounded = (
     value: { readonly derive: string; readonly runs: number | null },

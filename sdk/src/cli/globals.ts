@@ -280,6 +280,9 @@ export function globalsCommand(input: GlobalsInput): CommandOutput {
 
         return `  ${venue.namespace.padEnd(width)}  ${venue.program}  (${venue.name}; pools ${key})`;
       }),
+      ...(globals.venues.some((venue) => venue.namespace === "Crema.CLMM")
+        ? ["Crema's program takes withdrawals only, so a swap at Crema.CLMM returns 0."]
+        : []),
       "Protocols: none. Protocol namespaces are EVM contracts.",
     );
   } else if (showProtocols) {

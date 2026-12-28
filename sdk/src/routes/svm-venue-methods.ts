@@ -6,8 +6,9 @@
  *
  * and the same on `Raydium.CLMM`, `Pancakeswap.CLMM`, `Byreal.CLMM`, `Stabble.CLMM`,
  * `Cropper.Whirlpool`, `Defituna.Fusion`, `Crema.CLMM` and `Phoenix.Market`. `swap` returns what
- * arrived; where the pool cannot trade — past `priceLimit`, empty, paused, a slot with no pool — it
- * returns 0 having moved nothing, and below `minOut` it reverts. `Meteora.DLMM`'s swap is an exact
+ * arrived; where the pool cannot trade — past `priceLimit`, empty, paused, a slot with no pool, any
+ * Crema pool (its program takes withdrawals only) — it returns 0 having moved nothing, and below
+ * `minOut` it reverts. `Meteora.DLMM`'s swap is an exact
  * input, its venue's own, with no price limit:
  *
  *   Meteora.DLMM.swap(pool, tokenIn, tokenOut, amountIn, minOut)

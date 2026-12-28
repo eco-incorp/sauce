@@ -25,7 +25,7 @@ every account a pool takes is read from it as the cook is built, and what fits i
 - **Pools are found by key, as on an EVM chain.** `Raydium.CLMM.pool(USDC, SPCX_US, 2500)` is the
   pool Raydium's program keeps for the pair at fee 0.25%, as
   `UniswapV3.Factory.getPool(USDC, WETH, 500)` is Uniswap's at fee 500. The key is each venue's
-  own: a tick spacing for Orca, Cropper, DefiTuna and Crema, a fee in millionths for Raydium CLMM,
+  own: a tick spacing for Orca, Cropper and DefiTuna, a fee in millionths for Raydium CLMM,
   PancakeSwap CLMM, Byreal and Stabble. A loop over keys written out
   (`for (const fee of [2500, 1800])`) finds one pool per key. Where a venue keeps two configs at
   one fee (Raydium's and PancakeSwap's 0.01% and 0.05%), the tick spacing follows the fee
@@ -47,7 +47,7 @@ every account a pool takes is read from it as the cook is built, and what fits i
 - **Each swap stops inside its window.** A venue's swap walks only the tick arrays the cook gives
   it, and past them its program fails the whole cook. So each swap at a price holds its limit a tick
   inside them: a `priceLimit` far past a pool's price buys up to its window and stops there. On
-  Raydium's code and Crema the window ends where the furthest of those arrays begins; where a
+  Raydium's code the window ends where the furthest of those arrays begins; where a
   pool's limit takes it past there, the command reads that array's last initialized tick and the
   swap walks on to a tick inside it, its tick checked in the array as the cook runs.
 - **A swap is held within its share of the cook's compute.** Every initialized tick a pool's swap
@@ -70,9 +70,9 @@ A correct distributed swap on Solana, whatever its tokens or venues:
 1. **Finds its pools by key**, and skips a key with no pool.
 2. **Skips an empty pool, a pool already past its own limit, one whose fee is not one rate, and a
    remainder of dust.** A venue handed a limit on the wrong side of its price fails the whole cook
-   (Raydium's `SqrtPriceLimitOverflow`, Orca's `InvalidSqrtPriceLimitDirection`, Crema's
-   `WrongSqrtPriceLimit`), and so do a pool with swaps switched off, a paused pool and a market not
-   open: `swap` reads each before calling, so the skips are reads, never failures. A dynamic fee,
+   (Raydium's `SqrtPriceLimitOverflow`, Orca's `InvalidSqrtPriceLimitDirection`), and so do a pool
+   with swaps switched off, a paused pool and a market not open: `swap` reads each before calling,
+   so the skips are reads, never failures. A dynamic fee,
    an adaptive fee, or a Byreal pool's decay, imbalance or own fee rate is more than the rate the
    limit is adjusted for, so that pool is skipped rather than pay past `priceLimit`. A remainder
    too small to buy a unit at a pool's price after its fee buys nothing there, so that pool is
@@ -80,8 +80,7 @@ A correct distributed swap on Solana, whatever its tokens or venues:
 3. **Gives each pool its own limit, adjusted for its fee.** A concentrated-liquidity pool takes its
    fee from the input, so its last unit costs its price divided by `1 − fee`: each pool's limit is
    the caller's sqrt price moved toward the trade by `√(1 − fee)`, **`limit ÷ √(1 − fee)` paying
-   the lower-key token, `limit × √(1 − fee)` paying the other**; on Crema, whose pools keep their
-   pair in their own order, the first is paying the pool's token A, whichever key it is. An order
+   the lower-key token, `limit × √(1 − fee)` paying the other**. An order
    book charges its fee on top, so its limit price is `priceLimit ÷ (1 + fee)`. The fee is read from
    the pool or its config in the cook.
 4. **Offers each pool everything still unspent** and lets the limit stop it. Every venue here takes
@@ -109,7 +108,6 @@ swap, the key it finds a pool by, and the function of `@sauce/router` that swap 
 | Orca Whirlpools  | `whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc`  | `swap_v2`, a sqrt price limit           | `Orca.Whirlpool.swap`    | tick spacing   | `orcaWhirlpool`   |
 | Cropper          | `H8W3ctz92svYg6mkn1UtGfu2aQr2fnUFHM1RhScEtQDt` | `swap` on Orca's code (it has no v2)    | `Cropper.Whirlpool.swap` | tick spacing   | `cropper`         |
 | DefiTuna         | `fUSioN9YKKSa3CUC2YUc4tPkHJ5Y6XW1yz8y6F7qWz9`  | `swap`, a sqrt price limit              | `Defituna.Fusion.swap`   | tick spacing   | `defituna`        |
-| Crema            | `CLMM9tUoggJu2wagPkkqs9eFG4BWhVBZWkP1qv3Sp7tR` | `swap`, a sqrt price limit              | `Crema.CLMM.swap`        | tick spacing   | `crema`           |
 | Phoenix          | `PhoeNiXZ8ByJGLkxNfZRnkUfjvmuYqLR89jjFHGqdXY`  | an immediate-or-cancel order at a price | `Phoenix.Market.swap`    | by its address | `phoenix`         |
 
 Each venue's swap takes the same arguments and refuses a pool of any other venue: a program calls
@@ -128,6 +126,9 @@ Phoenix market is not derived from its pair: a program takes it as a `main` argu
 - **Saros DLMM, Meteora DAMM, Raydium CPMM and AMM v4, PumpSwap, the stable and weighted pools, the
   proprietary market makers (HumidiFi, SolFi, Tessera V, Obric, ZeroFi, GoonFi) and Manifest** take
   only a minimum output: they fill in full at whatever price, so they cannot stop at one.
+- **Crema**: its program takes withdrawals only, so a swap there returns `0`. `Crema.CLMM.swap`
+  and `crema` still compile and take a pool, so a program that names Crema beside other venues
+  trades at their pools.
 
 Each venue's pool layout, how its program derives a pool from its key, the nine accounts a swap at
 its pool takes and how to list a pair's pools are in [each venue's pools and slots](#each-venues-pools-and-slots).
@@ -249,9 +250,7 @@ function main(
   roots are rounded down: paying the higher-key token (the price rises) that keeps the pool's limit
   inside the exact one, so the pool stops a little sooner; paying the lower-key token (the price
   falls) it can move the limit past the exact one by a few steps of the Q64.64 root, so there the
-  last unit can cost a hair more than `priceLimit`. Crema's pair is in the pool's own order, not the
-  keys': its price is token B per token A, so the first root is for paying token B and the second
-  for paying token A, and the rounding falls the same way.
+  last unit can cost a hair more than `priceLimit`.
 - **Settle.** A `require` reverts the whole cook, every swap included. What was bought goes from
   the Pot to the recipient's SPCX_US account, and what is left of the budget to the recipient's USDC
   account; given the Pot's own address (`sauce pot --chain solana --owner <owner>` prints it), both
@@ -302,7 +301,7 @@ what fills within `priceLimit` and send the rest of the budget to the recipient.
 SPCX_US with `priceLimit` 150 gives 149.75, **149750000000000000000**.
 
 **The reference price** is the best a buyer pays, fee included, among pools deep enough for the
-order: a pool's price divided by `1 − fee` paying the higher-key token (on Crema, token B), the same
+order: a pool's price divided by `1 − fee` paying the higher-key token, the same
 upside down paying the other. `priceLimit` is that plus the slippage you accept, kept tight: a
 limit far past every pool's price, with a budget to reach it, can walk a deep pool across so many
 initialized ticks that the cook runs out of compute and fails, every pool's trade with it. Solana's
@@ -470,10 +469,7 @@ the command reads them from the pool as it builds the cook. Offsets are bytes fr
 An account a venue does not take is the System program, `11111111111111111111111111111111`, and so
 is every account of an empty slot. The concentrated-liquidity venues keep the pair in the order of
 the two mints' 32-byte keys, the lower first: paying the lower-key token pushes the price down,
-paying the other pushes it up, and the tick arrays the swap walks depend on which. Crema is the
-exception: it keeps its pair in the order the pool was created in, so its token A may be the higher
-key. Paying token A pushes its price down, paying token B pushes it up, and its price is the square
-root of token B per token A.
+paying the other pushes it up, and the tick arrays the swap walks depend on which.
 
 ### Raydium CLMM, PancakeSwap CLMM, Byreal and Stabble CLMM
 
@@ -548,32 +544,6 @@ The slot: `config` and `extra` = the System program, `vaultA`/`vaultB` = the two
 arrays as a whirlpool's, under DefiTuna's program. Its pools hold resting limit orders too, which a
 swap fills at their tick's price: within the limit, like the rest.
 
-### Crema
-
-A pool of 748 bytes and its `swap` (`Crema.CLMM.swap`, `crema`):
-
-| Read                                 | Where                             |
-| ------------------------------------ | --------------------------------- |
-| config (`clmm_config`)               | 8                                 |
-| mint A, mint B                       | 40 and 72                         |
-| vault A, vault B                     | 104 and 136                       |
-| tick spacing, fee rate (millionths)  | 168 and 172 (u16)                 |
-| liquidity, sqrt price (Q64.64), tick | 174 (u128), 190 (u128), 206 (i32) |
-| paused                               | 747; not zero means paused        |
-
-A pool keeps its pair in the order it was created in, so mint A (at 40) is the lower key on some
-pools and the higher on others: USDT/USDC keeps USDT, the higher key, as its token A. A swap follows
-the pool's own order, never the keys'.
-
-The slot: `config` = the `clmm_config`, `vaultA`/`vaultB` = the two vaults, `extra` = the tick-array
-map, the program address of `["tick_array_map", pool]`. The tick arrays: the program address of
-`["tick_array", pool, index]`, `index` a little-endian u16, each spanning 64 ticks times the
-spacing; the array holding the price and the next two **allocated** ones in the walk's direction,
-as the map's bitmap marks them (array 0 starts at tick `−443636 + (443636 mod spacing)`). Crema
-refuses an array its map does not mark, whether or not the account exists, so the slot names only
-the marked ones and the System program in each place past them. A direction whose map marks none is
-three System programs, and the swap skips the pool.
-
 ### Phoenix
 
 An order book (`Phoenix.Market.swap`, `phoenix`): a market account (its size varies with the
@@ -604,7 +574,6 @@ command derives it as it builds the cook and reads the pool there; no pool there
 | Orca Whirlpools                            | tick spacing           | `"whirlpool"`, the WhirlpoolsConfig `2LecshUwdy9xi7meFgHtFJQNSKk4KdTrcpvaB56dP2NQ`, lower, higher, the fee tier's index (u16, LE) |
 | Cropper                                    | tick spacing           | `"whirlpool"`, the WhirlpoolsConfig `2CmCWqXhw7f3jCnvJg74t4vsm62DTUbKQPWL7NX8oCpL`, lower, higher, the fee tier's index (u16, LE) |
 | DefiTuna                                   | tick spacing (u16, LE) | `"fusion_pool"`, lower, higher, key                                                                                               |
-| Crema                                      | tick spacing (u16, LE) | `"clmmpool"`, the config `2rUWTKPfLnWDsEajZymGmZAEz8XcsTdo9gzKJfhsmpox`, lower, higher, key                                       |
 | Raydium CLMM, PancakeSwap, Byreal, Stabble | fee, in millionths     | `"pool"`, the `AmmConfig` charging that fee, lower, higher                                                                        |
 
 A whirlpool's seed is its fee tier's index, at 43 of the pool: a static tier's index is its tick
@@ -625,9 +594,8 @@ there, and refuses the fee alone where both are, naming each, for the spacing to
 
 A venue's pools are its program's accounts, so `getProgramAccounts` on the venue's program finds
 them, with the pool's size and the pair at its mints' offsets as filters: for the
-concentrated-liquidity venues the lower key at the first offset and the higher at the second
-(Crema's pools keep either one first, so ask both orders), for Phoenix the base and quote in
-either order. Then read each pool's liquidity, price and fee at the
+concentrated-liquidity venues the lower key at the first offset and the higher at the second, for
+Phoenix the base and quote in either order. Then read each pool's liquidity, price and fee at the
 offsets above, drop the empty ones and those whose fee is more than one rate, and keep the deepest
 and cheapest. `sauce pools` does all of this, and gives each pool's `byKey`: how a program finds it.
 
@@ -636,14 +604,11 @@ and cheapest. `sauce pools` does all of this, and gives each pool's `byKey`: how
 | Raydium CLMM, PancakeSwap, Byreal, Stabble | 1,544 | 73         | 105         |
 | Orca Whirlpools, Cropper                   | 653   | 101        | 181         |
 | DefiTuna                                   | 423   | 11         | 43          |
-| Crema                                      | 748   | 40         | 72          |
 | Phoenix (base, quote)                      | any   | 48         | 128         |
 
 A pool's price, back in whole tokens: `(sqrtPrice ÷ 2^64)^2 × 10^(lowerDecimals − higherDecimals)`
 higher-key tokens per lower-key token. Paying the higher-key token, its price fee included is that
-divided by `1 − fee`; paying the lower-key token, `1 ÷ (price × (1 − fee))`. Crema's is in the
-pool's own order, `(sqrtPrice ÷ 2^64)^2 × 10^(decimalsA − decimalsB)` token B per token A: that
-divided by `1 − fee` paying token B, `1 ÷ (price × (1 − fee))` paying token A.
+divided by `1 − fee`; paying the lower-key token, `1 ÷ (price × (1 − fee))`.
 
 ## Next
 

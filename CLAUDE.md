@@ -1028,7 +1028,10 @@ AT A PRICE: one function per venue of the distributed swap (`raydiumClmm`, `panc
 `(slot: Account[], trader: Account[], amountIn, priceLimit, minOut, recipient: Account)` — arrays
 because a non-`main` function keeps ~16 values — `priceLimit` fee-inclusive in the skill's units,
 each function working out the pool's own sqrt limit (or Phoenix ticks). There is no all-venue
-`swap`: a program names each pool's venue. AT THE POOL'S OWN LIMIT: `<venue>AtLimit` for those nine and Invariant and
+`swap`: a program names each pool's venue. **Crema takes withdrawals only** (its program has no swap
+instruction any more, and no account says so): `crema`, `cremaStopped` and `cremaAtLimit` check the
+pool's owner and return 0, `cremaData`/`cremaCpi` stay the bare instruction, the allocator gives a
+Crema pool no walk, `sauce pools` skips it, and no suite loads its program. AT THE POOL'S OWN LIMIT: `<venue>AtLimit` for those nine and Invariant and
 OpenBook v2 (`(…, priceLots, orders, minOut, recipient)`), and Manifest's `manifest` (no limit: its
 swap has none; Invariant's program does NOT stop at its limit — a swap reaching it with input left
 fails `0x1778` and aborts the transaction, measured at 1,000 USDC on the fixture's window — so there
@@ -1073,7 +1076,7 @@ in the bytecode and cost ~600 CU each, even for a literal, even for an always-fa
 its nine): Raydium-layout pools' tick-array bitmap
 extension (17 accounts, more values than a function holds, so that list is FILLED IN PLACE from a
 literal of one repeated value — a literal of 17 distinct values does not compile in a non-`main`
-function), Invariant's program authority, OpenBook's oracles; Crema and Invariant pass their slot's
+function), Invariant's program authority, OpenBook's oracles; Invariant passes its slot's
 leading tick arrays only (a System program ends them), each count its own `svm.call` site (an
 account array has a fixed element count). At a limit Orca's builder sends the classic `swap` when both mints
 are SPL Token's, `swap_v2` otherwise; at a price always `swap_v2` (so its oracle must be writable
@@ -1477,7 +1480,7 @@ header's lines say in `cli-examples.e2e.test.ts` (Base, from the wallet `me` the
 `cli-solana-token-methods.e2e.test.ts` (Solana, from `me-solana`).
 The Solana distributed swap's suites (`svm/distributed-swap.e2e.test.ts`,
 `cli-solana-distributed-swap.e2e.test.ts`) and `@sauce/router`'s SVM arm's
-(`std/router/svm.e2e.test.ts`) run nine venues' mainnet programs from a pinned dump: the
+(`std/router/svm.e2e.test.ts`) run the venues' mainnet programs (Crema's excepted) from a pinned dump: the
 programs and the manifest in `test/fixtures/svm-venue-programs/`, every account the pools' swaps
 take beside the other venue fixtures in `test/svm/fixtures/<venue>/`, as `{ address, owner,
 lamports, base64Data }` (`scripts/dump-svm-venues.mjs --redump|--programs|--check --rpc-config <file>`, the

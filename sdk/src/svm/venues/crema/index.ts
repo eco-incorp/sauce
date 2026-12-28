@@ -518,7 +518,10 @@ export async function fetchCremaPoolConfig(
   };
 }
 
-/** The Crema Finance venue: a concentrated-liquidity AMM with Orca Whirlpool's layout and math. */
+/**
+ * The Crema Finance venue: a concentrated-liquidity AMM with Orca Whirlpool's layout and math. Its
+ * program takes withdrawals only: a swap sent to it fails, and `@sauce/router`'s returns 0.
+ */
 export const crema = {
   slug: SLUG,
   programId: CREMA_PROGRAM_ID,
