@@ -344,13 +344,6 @@
       "name": "hylo",
       "programId": "HYEXCHtHkBagdStcJCp3xbbb9B7sdMdWXFNj6mdsG4hn",
       "file": "hylo.so.gz",
-      "sha256": "64b9abb77df359aca5705eb0c8bd4c75eb7f241cc35e88f2d42c8e5d74a7ab84",
-      "redeploySlot": 465473117
-    },
-    {
-      "name": "hylo-upgraded",
-      "programId": "HYEXCHtHkBagdStcJCp3xbbb9B7sdMdWXFNj6mdsG4hn",
-      "file": "hylo-upgraded.so.gz",
       "sha256": "a201e7c87edcd8a8226e1d28096820165ba016f04f956642e67dce5a3a9c37eb",
       "redeploySlot": 484009318
     },
@@ -358,8 +351,8 @@
       "name": "hylo-stability-pool",
       "programId": "HysTabVUfmQBFcmzu1ctRd1Y1fxd66RBpboy1bmtDSQQ",
       "file": "hylo-stability-pool.so.gz",
-      "sha256": "06bf6677dc9aeaf110fc658319919f3608f92d418e1b3a27207cb2a43b8e94e7",
-      "redeploySlot": 462250276
+      "sha256": "4d03ae267ea4c55809b07eb85564fe2c27e6766abe042fdc5a743e58d500142a",
+      "redeploySlot": 484011636
     },
     {
       "name": "carrot",
