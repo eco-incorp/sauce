@@ -81,11 +81,13 @@ const FIXTURES: AccountFixture[] = loadFixtures(join(HERE, "fixtures", "hylo")).
   (fixture) => fixture.address !== CLOCK_SYSVAR,
 );
 
-// Byte offsets: the SPL token account's amount, the UsdcPair's mint fee, virtual supply and par and
-// confidence exponents, the hyUSD mint's supply, and the feed's price, confidence and publish time.
+// Byte offsets: the SPL token account's amount, the UsdcPair's mint and redeem fees, virtual supply
+// and par and confidence exponents, the hyUSD mint's supply, and the feed's price, confidence and
+// publish time.
 const TOKEN_AMOUNT = 64;
 const PAIR_FEE = 10;
 const PAIR_FEE_EXP = 18;
+const PAIR_REDEEM_FEE_EXP = 63;
 const PAIR_VIRTUAL_SUPPLY = 36;
 const PAIR_CONF_EXP = 35;
 const PAIR_PAR_EXP = 54;
@@ -134,6 +136,8 @@ interface State {
   mintFee?: bigint;
   /** The mint fee's exponent byte (UsdcPair byte 18, -4 on the live pair). */
   mintFeeExp?: number;
+  /** The redeem fee's exponent byte (UsdcPair byte 63, -4 on the live pair). */
+  redeemFeeExp?: number;
   /** The feed's price and confidence words (exponent -8). */
   price?: bigint;
   conf?: bigint;
@@ -158,6 +162,13 @@ const REDEEM_CAPACITY = 100_200_400_802n;
 
 /** The redeem: the par band, the oracle's confidence, the reserve floor and the virtual supply. */
 const REDEEM_CASES: Case[] = [
+  {
+    label: "redeem, redeem fee 20 bps with exponent 0: refused, the fee's exponent is not -4",
+    state: { redeemFeeExp: 0 },
+    amountIn: 1_000_000_000n,
+    capacity: 0n,
+    program: { refuses: "FixValueConversion" },
+  },
   {
     label: "redeem, par tolerance exponent -8 on the live -9: refused",
     state: { parExpByte: 0xf8 },
@@ -312,6 +323,20 @@ const MINT_CASES: Case[] = [
   {
     label: "mint, mint fee 50 bps with exponent -6: refused, the fee's exponent is not -4",
     state: { mintFee: 50n, mintFeeExp: 0xfa },
+    amountIn: 1_000_000_000n,
+    capacity: 0n,
+    program: { refuses: "FixValueConversion" },
+  },
+  {
+    label: "mint, mint fee 0 with exponent 0: refused, the fee's exponent is not -4 at no fee",
+    state: { mintFee: 0n, mintFeeExp: 0 },
+    amountIn: 1_000_000_000n,
+    capacity: 0n,
+    program: { refuses: "FixValueConversion" },
+  },
+  {
+    label: "mint, mint fee 0 with exponent -6: refused, the fee's exponent is not -4 at no fee",
+    state: { mintFee: 0n, mintFeeExp: 0xfa },
     amountIn: 1_000_000_000n,
     capacity: 0n,
     program: { refuses: "FixValueConversion" },
@@ -637,6 +662,7 @@ const run = async (
     setU64(PAIR_VIRTUAL_SUPPLY, state.virtualSupply ?? HUGE)(data);
     if (state.mintFee !== undefined) setU64(PAIR_FEE, state.mintFee)(data);
     if (state.mintFeeExp !== undefined) data[PAIR_FEE_EXP] = state.mintFeeExp;
+    if (state.redeemFeeExp !== undefined) data[PAIR_REDEEM_FEE_EXP] = state.redeemFeeExp;
     if (state.parExpByte !== undefined) data[PAIR_PAR_EXP] = state.parExpByte;
     if (state.confExpByte !== undefined) data[PAIR_CONF_EXP] = state.confExpByte;
   });

@@ -77,9 +77,10 @@
  * clamps there (see CAPACITY). The par band and the oracle's confidence tolerance gate the mint as they
  * gate the redeem (`parAndConfidenceOk`; measured on chain, a par exponent of -8 is refused with
  * FixValueConversion and a confidence exponent of -8 with InvalidNumericConversion). The mint fee's
- * exponent must be -4: at a nonzero fee the program refuses exponent 0 and -6 (FixValueConversion); at a
- * zero fee it pays whatever the exponent, and the SDK quotes 0 for any exponent other than -4, as it does
- * for the redeem's fee exponent.
+ * exponent must be -4 whatever the fee is: the program refuses exponent 0 and -6 with FixValueConversion
+ * at a zero fee and at a nonzero one. The redeem's fee exponent is the same: exponent 0 is refused with
+ * FixValueConversion at the live fee (`hylo-elf.e2e.test.ts`). The SDK quotes 0 for any other exponent on
+ * either leg.
  *
  * MATH (exact, from `hylo-core`):
  *   MINT (aToB, USDC amount x, 6dp -> hyUSD, 6dp), measured on the same ELF with the live fixture
