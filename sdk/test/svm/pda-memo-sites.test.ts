@@ -67,7 +67,7 @@ import {
   tokenSwapV1,
 } from "../../src/svm/venues/spl-token-swap-forks/index.js";
 import { orcaLegacyTokenSwap } from "../../src/svm/venues/orca-legacy-token-swap/index.js";
-import { fixtureData, loadFixtures, ownedByShape } from "./fixtures.js";
+import { fixtureData, loadFixtures, ownedByShape, ownedPool } from "./fixtures.js";
 import { makeLegacyMint } from "./fixtures/token-2022/synth.js";
 
 const enc = getAddressEncoder();
@@ -147,7 +147,11 @@ describe("find-style sites use the shared PDA memo", () => {
       [MINT, makeLegacyMint()],
       [lpMint, makeLegacyMint()],
     ]);
-    const load = ownedByShape(async (a) => accounts.get(a) ?? null);
+    const load = ownedPool(
+      ownedByShape(async (a) => accounts.get(a) ?? null),
+      pool,
+      VOLTR_PROGRAM_ID,
+    );
 
     await expectMemoized(
       () => fetchVoltrConfig(load, pool),
@@ -245,6 +249,9 @@ const MINT_A = key(10);
 const MINT_B = key(11);
 const loaderOf = (accounts: [Address, Uint8Array][]): OwnedAccountLoader =>
   ownedByShape(async (a) => new Map<string, Uint8Array>(accounts).get(a) ?? null);
+/** `loaderOf(accounts)` with the pool owned by `program`, as the venue's own pool is on chain. */
+const poolLoader = (program: Address, accounts: [Address, Uint8Array][]): OwnedAccountLoader =>
+  ownedPool(loaderOf(accounts), POOL, program);
 const saberFixtures = loadFixtures(resolve(process.cwd(), "test/svm/fixtures/saber-stableswap"));
 const SABER_POOL = address("YAkoNb6HKmSxQN9L8hiBE5tPJRsniSSMzND1boHmZxe");
 
@@ -303,7 +310,7 @@ const KNOWN_BUMP_SITES: KnownBumpSite[] = [
         data.set(enc.encode(owner), 32);
         return data;
       };
-      const load = loaderOf([
+      const load = poolLoader(MERCURIAL_PROGRAM_ID, [
         [POOL, pool],
         [VAULT_A, vault(MINT_A)],
         [VAULT_B, vault(MINT_B)],
@@ -322,7 +329,7 @@ const KNOWN_BUMP_SITES: KnownBumpSite[] = [
       const pool = new Uint8Array(611);
       pool[0] = 1; // StakePool
       pool[97] = bump; // stake_withdraw_bump_seed
-      const load = loaderOf([
+      const load = poolLoader(SANCTUM_STAKE_POOL_PROGRAM_ID, [
         [POOL, pool],
         [CLOCK, new Uint8Array(40)],
       ]);
@@ -335,7 +342,7 @@ const KNOWN_BUMP_SITES: KnownBumpSite[] = [
     program: FLUXBEAM_PROGRAM_ID,
     seeds: (bump) => [enc.encode(POOL) as Uint8Array, Uint8Array.of(bump)],
     run: async (bump) => {
-      const load = loaderOf([
+      const load = poolLoader(FLUXBEAM_PROGRAM_ID, [
         [POOL, swapV1(bump, MINT_A, MINT_B)],
         [MINT_A, makeLegacyMint()],
         [MINT_B, makeLegacyMint()],
@@ -349,8 +356,12 @@ const KNOWN_BUMP_SITES: KnownBumpSite[] = [
     program: TOKEN_SWAP_V1_PROGRAM_ID,
     seeds: (bump) => [enc.encode(POOL) as Uint8Array, Uint8Array.of(bump)],
     run: async (bump) =>
-      (await tokenSwapV1.fetchPoolConfig(loaderOf([[POOL, swapV1(bump, MINT_A, MINT_B)]]), POOL))
-        .swapAuthority,
+      (
+        await tokenSwapV1.fetchPoolConfig(
+          poolLoader(TOKEN_SWAP_V1_PROGRAM_ID, [[POOL, swapV1(bump, MINT_A, MINT_B)]]),
+          POOL,
+        )
+      ).swapAuthority,
     strict: false,
   },
   {
@@ -360,7 +371,7 @@ const KNOWN_BUMP_SITES: KnownBumpSite[] = [
     run: async (bump) =>
       (
         await orcaLegacyTokenSwap.fetchPoolConfig(
-          loaderOf([[POOL, swapV1(bump, MINT_A, MINT_B)]]),
+          poolLoader(orcaLegacyTokenSwap.programId, [[POOL, swapV1(bump, MINT_A, MINT_B)]]),
           POOL,
         )
       ).swapAuthority,

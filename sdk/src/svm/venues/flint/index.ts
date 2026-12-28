@@ -176,6 +176,7 @@
 import { address } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig, VenueAccount } from "../types.js";
 
 const SLUG = "flint";
@@ -308,7 +309,7 @@ function directed(cfg: FlintPoolConfig) {
 }
 
 async function fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<FlintPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "flint", pool, FLINT_PROGRAM_ID));
   // Per-side token programs are threaded from the curated registry (tokenProgramA/
   // tokenProgramB), each real-evidence-confirmed per pair — the Token-2022 side
   // (pumpCmXq) carries TOKEN_2022_PROGRAM and its own `checkedMint` for the swap

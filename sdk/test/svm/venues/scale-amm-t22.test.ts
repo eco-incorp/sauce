@@ -22,7 +22,7 @@ import {
   TOKEN_PROGRAM,
 } from "../../../src/svm/venues/scale-common.js";
 import type { OwnedAccountLoader } from "../../../src/svm/index.js";
-import { ownedByShape } from "../fixtures.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 import {
   makeLegacyMint,
   makeT22Mint,
@@ -102,12 +102,16 @@ async function makeLoader(
   ownerA?: Address,
 ): Promise<OwnedAccountLoader> {
   const configPda = await pda([CONFIG_SEED], SCALE_AMM_PROGRAM_ID);
-  return loaderOf([
-    [POOL, pool()],
-    [configPda, config()],
-    ownerA === undefined ? [MINT_A, mintA] : [MINT_A, mintA, ownerA],
-    [MINT_B, mintB],
-  ]);
+  return ownedPool(
+    loaderOf([
+      [POOL, pool()],
+      [configPda, config()],
+      ownerA === undefined ? [MINT_A, mintA] : [MINT_A, mintA, ownerA],
+      [MINT_B, mintB],
+    ]),
+    POOL,
+    SCALE_AMM_PROGRAM_ID,
+  );
 }
 
 describe("scale-amm Token-2022 handling", () => {
@@ -167,12 +171,16 @@ describe("scale-amm Token-2022 handling", () => {
 
   it("resolves an 82-byte mint_b owned by Token-2022 (extensionless Token-2022) to Token-2022; side A unchanged", async () => {
     const configPda = await pda([CONFIG_SEED], SCALE_AMM_PROGRAM_ID);
-    const load = loaderOf([
-      [POOL, pool()],
-      [configPda, config()],
-      [MINT_A, makeLegacyMint()],
-      [MINT_B, makeLegacyMint(), TOKEN_2022_PROGRAM],
-    ]);
+    const load = ownedPool(
+      loaderOf([
+        [POOL, pool()],
+        [configPda, config()],
+        [MINT_A, makeLegacyMint()],
+        [MINT_B, makeLegacyMint(), TOKEN_2022_PROGRAM],
+      ]),
+      POOL,
+      SCALE_AMM_PROGRAM_ID,
+    );
     const cfg = await scaleAmm.fetchPoolConfig(load, POOL);
     expect(cfg.tokenProgramA).toBe(TOKEN_PROGRAM);
     expect(cfg.tokenProgramB).toBe(TOKEN_2022_PROGRAM);
@@ -189,12 +197,16 @@ describe("scale-amm Token-2022 handling", () => {
     const foreign = address("11111111111111111111111111111111");
     const configPda = await pda([CONFIG_SEED], SCALE_AMM_PROGRAM_ID);
     for (const mint of [MINT_A, MINT_B]) {
-      const load = loaderOf([
-        [POOL, pool()],
-        [configPda, config()],
-        [MINT_A, makeLegacyMint(), mint === MINT_A ? foreign : TOKEN_PROGRAM],
-        [MINT_B, makeLegacyMint(), mint === MINT_B ? foreign : TOKEN_PROGRAM],
-      ]);
+      const load = ownedPool(
+        loaderOf([
+          [POOL, pool()],
+          [configPda, config()],
+          [MINT_A, makeLegacyMint(), mint === MINT_A ? foreign : TOKEN_PROGRAM],
+          [MINT_B, makeLegacyMint(), mint === MINT_B ? foreign : TOKEN_PROGRAM],
+        ]),
+        POOL,
+        SCALE_AMM_PROGRAM_ID,
+      );
       await expect(scaleAmm.fetchPoolConfig(load, POOL)).rejects.toThrow(
         `scale venue: mint ${mint} is owned by ${foreign}, neither the legacy nor Token-2022 program`,
       );

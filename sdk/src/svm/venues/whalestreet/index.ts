@@ -146,6 +146,7 @@ import { address, getAddressCodec } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import type { OwnedAccountLoader, PoolConfig, VenueAccount } from "../types.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 
@@ -192,7 +193,7 @@ export async function fetchWhalestreetPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<WhalestreetPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "whalestreet", pool, WHALESTREET_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG} pool ${pool} account not found`);
   if (data.length !== POOL_ACCOUNT_SIZE) {

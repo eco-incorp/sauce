@@ -118,6 +118,7 @@ import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -176,7 +177,7 @@ export const virtuals = {
   kind: "constant-product" as const,
   programId: VIRTUALS_PROGRAM_ID,
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<VirtualsPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "virtuals", pool, VIRTUALS_PROGRAM_ID));
     const data = await loadAccount(load, pool, "pool");
     if (!hasDiscriminator(data, VIRTUALS_POOL_DISCRIMINATOR)) {
       throw new Error(`virtuals pool ${pool} discriminator mismatch (not a VirtualsPool account)`);

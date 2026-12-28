@@ -143,6 +143,7 @@ import {
 import { readUintLE } from "../math.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig } from "../types.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -430,7 +431,7 @@ export async function fetchCremaPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<CremaPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "crema", pool, CREMA_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG}: pool account ${pool} not found`);
   if (data.length !== CLMMPOOL_ACCOUNT_SIZE) {

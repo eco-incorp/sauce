@@ -77,6 +77,7 @@ import { makeTreeWalkBudget } from "../tree-walk.js";
 import type { SpendHop } from "../tree-walk.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 
@@ -242,7 +243,7 @@ export async function fetchManifestConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<ManifestPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "manifest", pool, MANIFEST_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG}: market account ${pool} not found`);
   if (data.length < MARKET_FIXED_SIZE) {

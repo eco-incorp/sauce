@@ -164,6 +164,7 @@ import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import type { Address } from "@solana/kit";
 import { parseMintExtensions } from "../../token-extensions.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig } from "../types.js";
 
@@ -295,7 +296,9 @@ export const raydiumLaunchlab = {
     owned: OwnedAccountLoader,
     pool: Address,
   ): Promise<RaydiumLaunchlabPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(
+      poolOwnedBy(owned, "raydium-launchlab", pool, RAYDIUM_LAUNCHLAB_PROGRAM_ID),
+    );
     const poolData = await loadAccount(load, pool, "pool");
     if (!hasDiscriminator(poolData, POOL_STATE_DISCRIMINATOR)) {
       throw new Error(`${SLUG} pool ${pool} discriminator mismatch (not a PoolState account)`);

@@ -36,7 +36,7 @@ function marketBytes(): Uint8Array {
 
 function loaderWith(mint: Uint8Array | null): OwnedAccountLoader {
   return async (a) => {
-    if (a === POOL) return { data: marketBytes(), owner: SYSTEM_PROGRAM };
+    if (a === POOL) return { data: marketBytes(), owner: binaryfi.programId };
     if (a === T22_MINT && mint !== null) return { data: mint, owner: TOKEN_2022_PROGRAM_ID };
     return null;
   };

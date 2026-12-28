@@ -207,6 +207,7 @@
 import { address } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { AccountBytesMap, OwnedAccountLoader, PoolConfig } from "../types.js";
 import { makeTreeWalkBudget } from "../tree-walk.js";
 import type { SpendHop } from "../tree-walk.js";
@@ -413,7 +414,7 @@ export async function fetchPhoenixConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<PhoenixPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "phoenix", pool, PHOENIX_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG}: market ${pool} not found`);
   if (data.length < HEADER_SIZE + 256 + 48) {

@@ -86,6 +86,7 @@ import { address, getAddressCodec } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig, VenueAccount } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -127,7 +128,9 @@ async function fetchPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<SaberDecimalsWrapperPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(
+    poolOwnedBy(owned, "saber-decimals-wrapper", pool, SABER_DECIMALS_WRAPPER_PROGRAM_ID),
+  );
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG} wrapper ${pool} account not found`);
   if (data.length !== WRAPPED_TOKEN_SIZE) {

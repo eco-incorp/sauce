@@ -13,6 +13,7 @@ import { resolve } from "path";
 import { address } from "@solana/kit";
 import {
   fetchManifestConfig,
+  MANIFEST_PROGRAM_ID,
   MARKET_DISCRIMINANT,
   MARKET_FIXED_SIZE,
   MANIFEST_MAX_ORDERS,
@@ -22,10 +23,11 @@ import {
   fetchPhoenixConfig,
   MARKET_DISCRIMINANT as PHOENIX_MARKET_DISCRIMINANT,
   BIDS_NODES_BASE,
+  PHOENIX_PROGRAM_ID,
   PHOENIX_MAX_ORDERS,
 } from "../../../src/svm/venues/phoenix/index.js";
 import type { OwnedAccountLoader } from "../../../src/svm/index.js";
-import { fixtureLoader, loadFixtures, ownedByShape } from "../fixtures.js";
+import { fixtureLoader, loadFixtures, ownedByShape, ownedPool } from "../fixtures.js";
 import { makeLegacyMint } from "../fixtures/token-2022/synth.js";
 
 /** A bounded walk must finish in milliseconds; a per-call guard needs hours. */
@@ -78,8 +80,12 @@ function manifestMarket(blocks: number, extraBytes = 0): Uint8Array {
 }
 
 const manifestLoader = (market: Uint8Array): OwnedAccountLoader =>
-  ownedByShape(async (addr) =>
-    addr === MANIFEST_MARKET ? new Uint8Array(market) : makeLegacyMint(),
+  ownedPool(
+    ownedByShape(async (addr) =>
+      addr === MANIFEST_MARKET ? new Uint8Array(market) : makeLegacyMint(),
+    ),
+    MANIFEST_MARKET,
+    MANIFEST_PROGRAM_ID,
   );
 
 const levels = (orders: readonly ManifestOrder[]): [number, bigint][] =>
@@ -220,7 +226,11 @@ function phoenixMarket(
 // An unreadable mint falls back to the legacy assumption, so the walk is the
 // only thing under test here.
 const phoenixLoader = (market: Uint8Array): OwnedAccountLoader =>
-  ownedByShape(async (addr) => (addr === PHOENIX_MARKET ? new Uint8Array(market) : null));
+  ownedPool(
+    ownedByShape(async (addr) => (addr === PHOENIX_MARKET ? new Uint8Array(market) : null)),
+    PHOENIX_MARKET,
+    PHOENIX_PROGRAM_ID,
+  );
 
 describe("phoenix: cyclic tree registers exhaust the walk budget", () => {
   it("fails fast on a single-node market whose left register points at itself", async () => {

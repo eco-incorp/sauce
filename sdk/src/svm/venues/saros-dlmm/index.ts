@@ -127,6 +127,7 @@ import { readUintLE } from "../math.js";
 import { binPrice } from "../dlmm-math.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
@@ -308,7 +309,7 @@ export async function fetchSarosDlmmConfig(
   owned: OwnedAccountLoader,
   pair: Address,
 ): Promise<SarosDlmmPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "saros-dlmm", pair, SAROS_DLMM_PROGRAM_ID));
   const data = await load(pair);
   if (data === null) throw new Error(`${SLUG}: pair account ${pair} not found`);
   if (data.length !== PAIR_ACCOUNT_SIZE) {

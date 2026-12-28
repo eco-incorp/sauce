@@ -105,6 +105,7 @@ import { address, getAddressDecoder } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 
 export const ALDRIN_V1_PROGRAM_ID = address("AMM55ShdkoGRB5jVYPjWziwk8m5MpwyDgsMWHaMSQWH6");
@@ -160,8 +161,9 @@ async function fetchAldrinPoolConfig(
   pool: Address,
   version: 1 | 2,
 ): Promise<AldrinPoolConfig> {
-  const load = accountDataLoader(owned);
   const slug = version === 1 ? "aldrin" : "aldrin-v2";
+  const programId = version === 1 ? ALDRIN_V1_PROGRAM_ID : ALDRIN_V2_PROGRAM_ID;
+  const load = accountDataLoader(poolOwnedBy(owned, slug, pool, programId));
   const data = await load(pool);
   if (data === null) throw new Error(`${slug} pool ${pool} account not found`);
   const expectedSize = version === 1 ? POOL_V1_SIZE : POOL_V2_SIZE;

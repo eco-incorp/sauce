@@ -13,7 +13,8 @@ import {
   type OwnedAccountLoader,
 } from "../../../src/svm/index.js";
 import type { Address } from "@solana/kit";
-import { ownedByShape } from "../fixtures.js";
+import { TAURUSFI_PROGRAM_ID } from "../../../src/svm/venues/taurusfi/index.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 import { makeLegacyMint, makeT22Mint, NON_TRANSFERABLE_TLV } from "../fixtures/token-2022/synth.js";
 
 const POOL = "EWqXjWSd4sfVsZHdSc25DoD1QfMbMrVpQZPpayoiFPSP";
@@ -39,7 +40,11 @@ function loader(poison?: { mint: string; data: Uint8Array; owner?: Address }): O
     [String(ENTRY.vault1), vaultBytes(String(ENTRY.mint1))],
   ]);
   if (poison) map.set(poison.mint, poison.data);
-  const shaped = ownedByShape(async (addr) => map.get(String(addr)) ?? null);
+  const shaped = ownedPool(
+    ownedByShape(async (addr) => map.get(String(addr)) ?? null),
+    address(POOL),
+    TAURUSFI_PROGRAM_ID,
+  );
   return async (addr) =>
     poison?.owner !== undefined && String(addr) === poison.mint
       ? { data: poison.data, owner: poison.owner }

@@ -157,6 +157,7 @@
 import { address, getAddressCodec } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 import { classifyMintProgram } from "../../token-program.js";
@@ -252,7 +253,7 @@ export async function fetchTrendsPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<TrendsPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "trends", pool, TRENDS_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG}: pool account ${pool} not found`);
   if (data.length !== POOL_ACCOUNT_SIZE) {

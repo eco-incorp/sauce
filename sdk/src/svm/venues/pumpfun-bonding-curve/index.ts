@@ -127,6 +127,7 @@ import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import { parseMintExtensions } from "../../token-extensions.js";
 import { TOKEN_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig } from "../types.js";
@@ -329,7 +330,9 @@ export const pumpfunBondingCurve = {
     pool: Address,
     mint: Address,
   ): Promise<PumpfunBondingCurvePoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(
+      poolOwnedBy(owned, "pumpfun-bonding-curve", pool, PUMPFUN_BONDING_CURVE_PROGRAM_ID),
+    );
     const bcData = await loadAccount(load, pool, "bonding curve");
     if (!hasDiscriminator(bcData, BONDING_CURVE_DISCRIMINATOR)) {
       throw new Error(

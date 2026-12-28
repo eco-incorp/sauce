@@ -23,7 +23,7 @@ import {
   TOKEN_PROGRAM,
 } from "../../../src/svm/venues/scale-common.js";
 import type { AccountLoader, OwnedAccountLoader } from "../../../src/svm/index.js";
-import { ownedByShape } from "../fixtures.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 import {
   makeLegacyMint,
   makeT22Mint,
@@ -90,13 +90,17 @@ async function makeLoader(
   mintAOwner?: Address,
 ): Promise<OwnedAccountLoader> {
   const configPda = await pda([CONFIG_SEED], SCALE_VMM_PROGRAM_ID);
-  const shaped = ownedByShape(
-    loaderOf([
-      [PAIR, pair()],
-      [configPda, config()],
-      [MINT_A, mintA],
-      [MINT_B, mintB],
-    ]),
+  const shaped = ownedPool(
+    ownedByShape(
+      loaderOf([
+        [PAIR, pair()],
+        [configPda, config()],
+        [MINT_A, mintA],
+        [MINT_B, mintB],
+      ]),
+    ),
+    PAIR,
+    SCALE_VMM_PROGRAM_ID,
   );
   if (mintAOwner === undefined) return shaped;
   return async (addr) =>

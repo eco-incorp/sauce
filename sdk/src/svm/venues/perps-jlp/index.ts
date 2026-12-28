@@ -105,6 +105,7 @@ import { address, getAddressCodec, getUtf8Encoder, getAddressEncoder } from "@so
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -390,7 +391,7 @@ export async function fetchPerpsJlpConfig(
   mintOut: Address,
   now: bigint = BigInt(Math.floor(Date.now() / 1000)),
 ): Promise<PerpsJlpPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "perps-jlp", custodyIn, PERPS_JLP_PROGRAM_ID));
   const [custodyInData, transferAuthority, perpetuals, eventAuthority] = await Promise.all([
     load(custodyIn),
     transferAuthorityPda(),

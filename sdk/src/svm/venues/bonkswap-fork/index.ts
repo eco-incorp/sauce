@@ -99,6 +99,7 @@
 import { getAddressCodec } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 
 const POOL_SIZE_V1 = 417;
@@ -165,7 +166,7 @@ export function makeBonkswapForkAdapter(slug: string, programId: Address): Bonks
     slug,
     programId,
     async fetchPoolConfig(owned, pool) {
-      const load = accountDataLoader(owned);
+      const load = accountDataLoader(poolOwnedBy(owned, slug, pool, programId));
       const data = await load(pool);
       if (data === null) throw new Error(`${slug} pool ${pool} not found`);
       if (data.length !== POOL_SIZE_V1 && data.length !== POOL_SIZE_V2) {

@@ -166,6 +166,7 @@ import { address } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { base64Bytes } from "../../../bytes.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 
 const SLUG = "alphaq";
@@ -500,7 +501,7 @@ export async function fetchAlphaqPoolConfig(
   pool: Address,
   now?: bigint,
 ): Promise<AlphaqPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "alphaq", pool, ALPHAQ_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`alphaq market ${pool} not found`);
   if (data.length !== MARKET_SIZE) {

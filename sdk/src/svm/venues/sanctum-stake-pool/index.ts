@@ -146,6 +146,7 @@ import type { Address } from "@solana/kit";
 import { utf8Bytes } from "../../../bytes.js";
 import { memoizedCreateProgramAddress } from "../pda-memo.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -246,7 +247,7 @@ async function fetchSanctumStakePoolConfig(
   programId: Address,
   slug: SanctumStakePoolConfig["venue"],
 ): Promise<SanctumStakePoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, slug, pool, programId));
   const data = await load(pool);
   if (data === null) throw new Error(`${slug} pool ${pool} account not found`);
 

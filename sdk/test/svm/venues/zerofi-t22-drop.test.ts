@@ -16,7 +16,7 @@ import {
   ZEROFI_POOL_AUTHORITY,
 } from "../../../src/svm/index.js";
 import { TOKEN_2022_PROGRAM_ID, type OwnedAccountLoader } from "../../../src/svm/index.js";
-import { ownedByShape } from "../fixtures.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 import { makeLegacyMint, makeT22Mint, NON_TRANSFERABLE_TLV } from "../fixtures/token-2022/synth.js";
 
 const POOL = address("H6ARHf6YXhGYeQfUzQNGk6rDNnLBQKrenN712K4AQJEG");
@@ -58,8 +58,9 @@ function loader(mintA: Uint8Array, mintB: Uint8Array, ownerA?: Address): OwnedAc
     [String(MINT_B), mintB],
   ]);
   const shaped = ownedByShape(async (addr) => map.get(String(addr)) ?? null);
-  return async (addr) =>
+  const withMints: OwnedAccountLoader = async (addr) =>
     ownerA !== undefined && addr === MINT_A ? { data: mintA, owner: ownerA } : shaped(addr);
+  return ownedPool(withMints, POOL, zerofi.programId);
 }
 
 beforeAll(() => {

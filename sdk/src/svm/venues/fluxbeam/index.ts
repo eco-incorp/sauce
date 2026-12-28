@@ -97,6 +97,7 @@ import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { memoizedCreateProgramAddress } from "../pda-memo.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import { classifyMintProgram } from "../../token-program.js";
 import type { OwnedAccountLoader, PoolConfig } from "../types.js";
 
@@ -245,7 +246,7 @@ export async function fetchFluxBeamPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<FluxBeamPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "fluxbeam", pool, FLUXBEAM_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG}: pool ${pool} account not found`);
   if (data.length !== FLUXBEAM_POOL_SIZE) {

@@ -54,6 +54,7 @@ import { getAddressCodec } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { memoizedCreateProgramAddress } from "../pda-memo.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   AccountBytesMap,
   OwnedAccountLoader,
@@ -198,7 +199,7 @@ export function makeSplTokenSwapForkAdapter(
     kind: "constant-product",
     programId,
     async fetchPoolConfig(owned, pool) {
-      const load = accountDataLoader(owned);
+      const load = accountDataLoader(poolOwnedBy(owned, slug, pool, programId));
       if (unresolvedGate !== undefined) {
         throw new Error(
           `${slug} pool ${pool}: family gated pending resolution — ${unresolvedGate}`,

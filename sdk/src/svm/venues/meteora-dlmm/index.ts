@@ -60,6 +60,7 @@ import { address, getAddressCodec } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -319,7 +320,7 @@ async function fetchMeteoraDlmmConfigInternal(
   pair: Address,
   pairBytes: Uint8Array,
 ): Promise<MeteoraDlmmPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "meteora-dlmm", pair, METEORA_DLMM_PROGRAM_ID));
   const data = await load(pair);
   if (data === null) throw new Error(`${SLUG}: pair account ${pair} not found`);
   if (data.length !== LB_PAIR_ACCOUNT_SIZE) {

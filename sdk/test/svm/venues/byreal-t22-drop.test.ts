@@ -9,7 +9,7 @@ import { byreal } from "../../../src/svm/venues/byreal/index.js";
 import { POOL_DISCRIMINATOR } from "../../../src/svm/venues/raydium-clmm/index.js";
 import type { AccountLoader, OwnedAccountLoader } from "../../../src/svm/index.js";
 import { TOKEN_2022_PROGRAM_ID } from "../../../src/svm/token-program.js";
-import { ownedByShape } from "../fixtures.js";
+import { ownedByShape, ownedPool } from "../fixtures.js";
 import { makeLegacyMint, makeT22Mint, NON_TRANSFERABLE_TLV } from "../fixtures/token-2022/synth.js";
 
 const POOL = getAddressDecoder().decode(
@@ -35,11 +35,15 @@ function poolBytes(): Uint8Array {
 }
 
 function loaderWith(mint: Uint8Array | null): OwnedAccountLoader {
-  return ownedByShape((async (a: string) => {
-    if (a === POOL) return poolBytes();
-    if (a === T22_MINT) return mint;
-    return null;
-  }) as unknown as AccountLoader);
+  return ownedPool(
+    ownedByShape((async (a: string) => {
+      if (a === POOL) return poolBytes();
+      if (a === T22_MINT) return mint;
+      return null;
+    }) as unknown as AccountLoader),
+    POOL,
+    byreal.programId,
+  );
 }
 
 describe("byreal Token-2022 self-drop", () => {

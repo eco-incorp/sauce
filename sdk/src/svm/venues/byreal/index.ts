@@ -73,6 +73,7 @@ import {
 import { MAX_TICK, MIN_TICK } from "../raydium-clmm/tick-math.js";
 import { raydiumSqrtPriceAtTick } from "../raydium-clmm/tick-math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { AccountLoader, OwnedAccountLoader } from "../types.js";
 import type {
   RaydiumClmmBoundary,
@@ -253,7 +254,7 @@ export async function fetchByrealPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<ByrealPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "byreal", pool, BYREAL_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG}: pool account ${pool} not found`);
   if (data.length !== POOL_ACCOUNT_SIZE) {

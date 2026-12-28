@@ -18,6 +18,7 @@ import type { Address } from "@solana/kit";
 import { readUintLE, ceilDiv } from "../math.js";
 import { memoizedCreateProgramAddress } from "../pda-memo.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   AccountBytesMap,
   OwnedAccountLoader,
@@ -110,7 +111,7 @@ export const orcaLegacyTokenSwap = {
   programId: PROGRAM_ID,
 
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<OrcaLegacyPoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "orca-legacy-token-swap", pool, PROGRAM_ID));
     const data = await load(pool);
     if (data === null) throw new Error(`${SLUG} pool ${pool} account not found`);
     if (data.length !== POOL_SIZE) {

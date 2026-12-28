@@ -73,6 +73,7 @@ import { address, getAddressCodec } from "@solana/kit";
 import type { Address } from "@solana/kit";
 import { readUintLE } from "../math.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type {
   OwnedAccountLoader,
   PoolConfig,
@@ -217,7 +218,7 @@ export const goonfiV2 = {
    * unrecognized layout variant — fail closed rather than guess).
    */
   async fetchPoolConfig(owned: OwnedAccountLoader, pool: Address): Promise<GoonfiV2PoolConfig> {
-    const load = accountDataLoader(owned);
+    const load = accountDataLoader(poolOwnedBy(owned, "goonfi-v2", pool, GOONFI_V2_PROGRAM_ID));
     const data = await load(pool);
     if (data === null) throw new Error(`goonfi-v2 pool ${pool} account not found`);
     if (data.length !== POOL_ACCOUNT_SIZE) {

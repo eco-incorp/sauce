@@ -99,6 +99,7 @@ import { readUintLE } from "../math.js";
 import { memoizedGetProgramDerivedAddress } from "../pda-memo.js";
 import { windowStartTicks } from "../orca-whirlpool/index.js";
 import { accountDataLoader } from "../../loader.js";
+import { poolOwnedBy } from "../pool-owner.js";
 import type { AccountLoader, OwnedAccountLoader, PoolConfig } from "../types.js";
 import { TOKEN_2022_PROGRAM_ID, classifyMintProgram } from "../../token-program.js";
 import { parseMintExtensions } from "../../token-extensions.js";
@@ -317,7 +318,7 @@ export async function fetchDefiTunaPoolConfig(
   owned: OwnedAccountLoader,
   pool: Address,
 ): Promise<DefiTunaPoolConfig> {
-  const load = accountDataLoader(owned);
+  const load = accountDataLoader(poolOwnedBy(owned, "defituna", pool, DEFITUNA_PROGRAM_ID));
   const data = await load(pool);
   if (data === null) throw new Error(`${SLUG}: pool account ${pool} not found`);
   if (data.length !== FUSION_POOL_ACCOUNT_SIZE) {

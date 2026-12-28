@@ -33,6 +33,7 @@ import { parseArgs } from "node:util";
 import { gunzipSync, gzipSync } from "node:zlib";
 
 import { readFixtureRpcConfig } from "./lib/fixture-rpc-config.mjs";
+import { upgradedRefusal } from "./lib/program-pin-refusal.mjs";
 import { createReader, readProgramElf, sha256 } from "./lib/solana-program-elf.mjs";
 
 const SDK = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -171,17 +172,7 @@ for (const { fixture, name } of list) {
     }
     const actual = sha256(now.elf);
     if (actual !== pin.sha256) {
-      refuse(
-        what,
-        `${pin.programId} on mainnet-beta is not the pinned program: its ELF hashes to ${actual}, ` +
-          `the pin is ${pin.sha256}` +
-          (now.lastDeploySlot === undefined
-            ? ""
-            : ` (deployed again at slot ${now.lastDeploySlot}` +
-              (pin.lastDeploySlot === undefined ? ")" : `, the pin's was ${pin.lastDeploySlot})`)) +
-          ". It was upgraded since the dump; re-pinning it means re-dumping and re-verifying the " +
-          "suites that run it, not editing the hash",
-      );
+      refuse(what, upgradedRefusal(pin, actual, now.lastDeploySlot));
       continue;
     }
     writeAtomically(entry, now.elf);
