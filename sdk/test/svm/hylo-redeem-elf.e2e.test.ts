@@ -1,9 +1,9 @@
 /**
  * The Hylo redeem quote, held to what the UPGRADED Hylo exchange program pays. Every case executes
  * the program itself (mainnet's ELF at HYEXCH…, redeployed at slot 484009318, sha256 a201e7c8…, the
- * `hylo-upgraded` pin in `fixtures/svm-exact-in-programs/manifest.json`) in LiteSVM, on the live
- * `Hylo` account, UsdcPair, USDC collateral vault, USDC/USD feed and mints of slot 484279770
- * (`fixtures/hylo-upgraded`, with its provenance beside it), sending the instruction the adapter's
+ * `hylo` pin in `fixtures/svm-exact-in-programs/manifest.json`) in LiteSVM, on the live
+ * `Hylo` account, UsdcPair, USDC collateral vault, USDC/USD feed and mints of slot 486821645
+ * (`fixtures/hylo`, with its provenance beside it), sending the instruction the adapter's
  * own `buildSwap` builds. It then holds, case by case:
  *
  *   - the program's payout is the literal in the table, and the redeem quote the SDK gives for the
@@ -67,23 +67,12 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const PROGRAMS = join(HERE, "..", "fixtures", "svm-exact-in-programs");
 
 /** The slot and the cluster time of the fixtures (`hylo-upgraded-provenance.json`). */
-const FIXTURE_SLOT = 484_279_770n;
-const FIXTURE_UNIX = 1_797_873_187n;
+const FIXTURE_SLOT = 486_821_645n;
+const FIXTURE_UNIX = 1_798_423_117n;
 
-const UPGRADED = loadFixtures(join(HERE, "fixtures", "hylo-upgraded"));
-// The redeem also writes the USDC and hyUSD fee vaults, which the upgraded capture does not hold:
-// they come from the earlier `hylo-live` read. The program checks their owner and mint, and no
-// case here depends on their amounts.
-const FEE_VAULTS = [
-  "Bz6Xsr7vTo2oSFxjmJVpoC4bVNGVpP5egbdVk4Jeu1JZ", // USDC
-  "Hh8N3Fdauxgq1jjcKdzGBR3D8cdkpLZrFEVumL1tYQLp", // hyUSD
-];
-const FIXTURES: AccountFixture[] = [
-  ...loadFixtures(join(HERE, "fixtures", "hylo-live")).filter((fixture) =>
-    FEE_VAULTS.includes(fixture.address),
-  ),
-  ...UPGRADED,
-];
+const FIXTURES: AccountFixture[] = loadFixtures(join(HERE, "fixtures", "hylo")).filter(
+  (fixture) => fixture.address !== "SysvarC1ock11111111111111111111111111111111",
+);
 
 // Byte offsets: the SPL token account's amount, the UsdcPair's virtual supply and the feed's price
 // and confidence words.
@@ -179,15 +168,15 @@ const CASES: RedeemCase[] = [
     program: { refuses: "ParToleranceExceeded" },
   },
   {
-    label: "confidence 149966, at the oracle's tolerance: pays",
-    state: { conf: 149_966n },
+    label: "confidence 149968, at the oracle's tolerance at the live price: pays",
+    state: { conf: 149_968n },
     amountIn: 1_000_000_000n,
     capacity: CAPACITY,
     program: { pays: 998_000_000n },
   },
   {
-    label: "confidence 149967, one raw unit past the tolerance: refused",
-    state: { conf: 149_967n },
+    label: "confidence 149969, one raw unit past the tolerance: refused",
+    state: { conf: 149_969n },
     amountIn: 1_000_000_000n,
     capacity: 0n,
     program: { refuses: "PythOracleConfidence" },
@@ -284,8 +273,8 @@ describeSvm("hylo redeem, held to the upgraded program's payouts", () => {
     const manifest = JSON.parse(readFileSync(join(PROGRAMS, "manifest.json"), "utf8")) as {
       programs: { name: string; programId: string; file: string; sha256: string }[];
     };
-    const pin = manifest.programs.find((program) => program.name === "hylo-upgraded");
-    if (pin === undefined) throw new Error("manifest.json has no hylo-upgraded program");
+    const pin = manifest.programs.find((program) => program.name === "hylo");
+    if (pin === undefined) throw new Error("manifest.json has no hylo program");
     expect(pin.programId).toBe(HYLO_PROGRAM_ID);
     hyloElf = new Uint8Array(gunzipSync(readFileSync(join(PROGRAMS, pin.file))));
     // A locally stale file is a different program: refuse it rather than measure the wrong one.
@@ -381,8 +370,8 @@ describeSvm("hylo redeem, held to the upgraded program's payouts", () => {
     };
   };
 
-  it("runs the program pinned as hylo-upgraded", () => {
-    // The ELF the cases below run is the manifest's hylo-upgraded pin, redeployed at slot 484009318.
+  it("runs the program pinned as hylo", () => {
+    // The ELF the cases below run is the manifest's hylo pin, redeployed at slot 484009318.
     expect(createHash("sha256").update(hyloElf).digest("hex")).toBe(
       "a201e7c87edcd8a8226e1d28096820165ba016f04f956642e67dce5a3a9c37eb",
     );

@@ -1772,11 +1772,23 @@ const VENUES: Venue[] = [
   {
     name: "HyloStabilityPool",
     programs: ["hylo-stability-pool"],
-    dirs: ["hylo-stability-pool"],
-    clock: 1_753_900_000n,
-    atSlot: 200_000_000n,
-    atEpoch: { epoch: 1010n, start: 1_753_900_000n },
+    dirs: ["hylo"],
+    clock: 1_798_423_117n,
+    atSlot: 486_821_645n,
+    atEpoch: { epoch: 1126n, start: 1_798_338_886n },
     writableOneWay: [VECTORS["hylo-stability-pool:2jk7:deposit"]!.accounts[1]!.address!],
+    // The pool is paused on mainnet at this capture (PoolConfig byte 52 = 1), so neither deposit nor
+    // withdraw runs as it stands. Only the pause flag is cleared; the pool's balances and the program
+    // are as captured.
+    fabricate: (harness) => {
+      const pool = VECTORS["hylo-stability-pool:2jk7:deposit"]!.accounts[1]!.address! as Address;
+      const account = harness.svm.getAccount(pool);
+      if (!account.exists) throw new Error(`no pool config ${pool}`);
+      const data = new Uint8Array(account.data);
+      data[52] = 0;
+      harness.svm.setAccount({ ...account, data });
+      return [pool];
+    },
     slot: () => {
       const d = VECTORS["hylo-stability-pool:2jk7:deposit"]!.accounts;
       const x = VECTORS["hylo-stability-pool:2jk7:withdraw"]!.accounts;
@@ -2683,9 +2695,9 @@ describeSvm("@sauce/router's exact-input venues, on the venues' own programs and
     {
       name: "hylo",
       programs: ["hylo"],
-      dirs: ["hylo-live"],
-      clock: 1_790_851_150n,
-      atSlot: 452_263_170n,
+      dirs: ["hylo"],
+      clock: 1_798_423_117n,
+      atSlot: 486_821_645n,
       cases: [
         {
           vector: "hylo:CMNP:aToB",
@@ -2700,9 +2712,27 @@ describeSvm("@sauce/router's exact-input venues, on the venues' own programs and
     {
       name: "hylo",
       programs: ["hylo"],
-      dirs: ["hylo-current"],
-      clock: 1_789_829_516n,
-      atSlot: 448_439_986n,
+      dirs: ["hylo"],
+      clock: 1_798_423_117n,
+      atSlot: 486_821_645n,
+      // The pair's virtual supply is one unit and the vault holds one base unit below its reserve floor
+      // on the live state, so the redeem is refused as it stands. Both are set as hylo-elf.e2e.test.ts
+      // sets them: the vault to 400,000 USDC (100,000 above the floor) and the supply lifted. The fee,
+      // the par band and the program are as captured.
+      fabricate: (harness) => {
+        const vault = "5ykRvDpEXwKEdoE6yfZ45zeuZ62CcRQRUoZoye4tTJd7" as Address;
+        const pair = "CMNPACEDebyvNJDgBxRc5fbScF8kmx52ZPBY4Cu4wuwS" as Address;
+        const vaultAccount = harness.svm.getAccount(vault);
+        const pairAccount = harness.svm.getAccount(pair);
+        if (!vaultAccount.exists || !pairAccount.exists) throw new Error("no Hylo vault or pair");
+        const vaultData = new Uint8Array(vaultAccount.data);
+        new DataView(vaultData.buffer).setBigUint64(64, 400_000_000_000n, true);
+        const pairData = new Uint8Array(pairAccount.data);
+        new DataView(pairData.buffer).setBigUint64(36, 1_000_000_000_000_000n, true);
+        harness.svm.setAccount({ ...vaultAccount, data: vaultData });
+        harness.svm.setAccount({ ...pairAccount, data: pairData });
+        return [vault, pair];
+      },
       cases: [
         {
           vector: "hylo:CMNP:bToA",

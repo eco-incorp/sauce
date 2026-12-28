@@ -2,7 +2,7 @@
  * The Hylo adapter's fetchPoolConfig on the account mainnet holds now. The Hylo exchange account
  * grew from 511 to 639 bytes in ExtendHylo (mainnet slot 481925614), and the upgraded program
  * takes that layout, so the adapter must read it. The fixture is the live account at slot
- * 484279770 (test/svm/fixtures/hylo-upgraded-provenance.json), and every value asserted is one
+ * 486821645 (test/svm/fixtures/hylo-provenance.json), and every value asserted is one
  * that account and its pair and oracle hold at that slot.
  */
 import { resolve } from "node:path";
@@ -20,15 +20,8 @@ import type { HyloMintState, HyloPoolConfig } from "../../../src/svm/venues/hylo
 import type { AccountBytesMap } from "../../../src/svm/venues/types.js";
 import { fixtureBytesMap, fixtureLoader, loadFixtures } from "../fixtures.js";
 
-const FIXTURES = resolve(process.cwd(), "test/svm/fixtures/hylo-upgraded");
-// The hyUSD fee vault is not in the upgraded capture; it comes from the earlier hylo-live read, as
-// hylo-redeem-elf's does. The redeem caps read its amount, and no case here reaches its cap.
-const fixtures = [
-  ...loadFixtures(FIXTURES),
-  ...loadFixtures(resolve(process.cwd(), "test/svm/fixtures/hylo-live")).filter(
-    (fixture) => fixture.address === "Hh8N3Fdauxgq1jjcKdzGBR3D8cdkpLZrFEVumL1tYQLp",
-  ),
-];
+const FIXTURES = resolve(process.cwd(), "test/svm/fixtures/hylo");
+const fixtures = loadFixtures(FIXTURES);
 
 // Byte offsets the redeem reads (the adapter's module header), and the pyth price word.
 const PAIR_VIRTUAL_SUPPLY = 36;
@@ -63,7 +56,7 @@ const withByte = (state: AccountBytesMap, address: string, offset: number, value
 };
 
 describe("hylo fetchPoolConfig on the upgraded Hylo account", () => {
-  it("reads the 639-byte Hylo account, its pair and the USDC/USD feed at slot 484279770", async () => {
+  it("reads the 639-byte Hylo account, its pair and the USDC/USD feed at slot 486821645", async () => {
     const load = fixtureLoader(fixtures);
     await expect(hylo.fetchPoolConfig(load, USDC_PAIR_ACCOUNT)).resolves.toMatchObject({
       venue: "hylo",
@@ -72,7 +65,7 @@ describe("hylo fetchPoolConfig on the upgraded Hylo account", () => {
       protocolPausedAtFetch: false,
       pairPausedAtFetch: false,
       verificationTagAtFetch: 1,
-      priceRawAtFetch: 99_977_910n,
+      priceRawAtFetch: 99_979_000n,
       intervalSecsAtFetch: 60n,
       priceScale: 10n,
     });
@@ -100,7 +93,7 @@ describe("hylo quote helpers keep the signatures the export has always had", () 
   });
 });
 
-describe("hylo redeem against the live pair (slot 484279770)", () => {
+describe("hylo redeem against the live pair (slot 486821645)", () => {
   const base = fixtureBytesMap(fixtures);
   const redeemCfg = async (): Promise<HyloPoolConfig> => ({
     ...((await hylo.fetchPoolConfig(fixtureLoader(fixtures), USDC_PAIR_ACCOUNT)) as HyloPoolConfig),
@@ -215,13 +208,13 @@ describe("hylo redeem against the live pair (slot 484279770)", () => {
   });
 
   it("refuses the redeem when the oracle's confidence exceeds its tolerance, at the measured edge", async () => {
-    // Measured on the new ELF: confRaw 149966 paid, 149967 refused (13011). The rule is
-    // conf * 1e9 <= tolerance * price, with the tolerance 1500000 and the price raw 99977910.
+    // Measured on the program: confRaw 149968 paid, 149969 refused (13011). The rule is
+    // conf * 1e9 <= tolerance * price, with the tolerance 1500000 and the price raw 99979000.
     const cfg = await redeemCfg();
     const withConf = (confRaw: bigint): AccountBytesMap =>
       withU64(withRoomyLiquidity(base, 400_000_000_000n), USDC_USD_PYTH_FEED, PYTH_CONF, confRaw);
-    expect(hylo.referenceQuote(cfg, withConf(149_966n), 1_000_000n, 0n)).toBe(998_000n);
-    expect(hylo.referenceQuote(cfg, withConf(149_967n), 1_000_000n, 0n)).toBe(0n);
+    expect(hylo.referenceQuote(cfg, withConf(149_968n), 1_000_000n, 0n)).toBe(998_000n);
+    expect(hylo.referenceQuote(cfg, withConf(149_969n), 1_000_000n, 0n)).toBe(0n);
   });
 
   it("quotes zero above the capacity, so a route never selects a redeem the program would revert", async () => {

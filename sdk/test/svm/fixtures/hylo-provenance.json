@@ -1,0 +1,32 @@
+{
+  "slot": 486821645,
+  "unixTimestamp": "1798423117",
+  "epoch": "1126",
+  "scope": "One finalized read at slot 486821645, in one getMultipleAccounts call: the Clock sysvar, the Hylo exchange account, the accounts the Hylo venue reads (the USDC and hyUSD mints, the UsdcPair, the USDC/USD Pyth feed, the USDC collateral vault and the two fee vaults), and the Hylo stability pool's accounts (its PoolConfig, its stablecoin pool and the sHYUSD mint). Each file is the account as the cluster held it at that slot, with its owner and lamports. The Clock file is the cluster time of the same read.",
+  "source": "Mainnet-beta public keyless JSON-RPC, one getMultipleAccounts call; no endpoint recorded here.",
+  "hylo": {
+    "address": "9cd2sAfbBvKs4SX9YKo4dcjwP3TgTVQ8dT5koshGcDND",
+    "owner": "HYEXCHtHkBagdStcJCp3xbbb9B7sdMdWXFNj6mdsG4hn",
+    "dataLength": 639
+  },
+  "venueProgram": "HYEXCHtHkBagdStcJCp3xbbb9B7sdMdWXFNj6mdsG4hn",
+  "venueLastDeployedSlot": 484009318,
+  "venueSha256": "a201e7c87edcd8a8226e1d28096820165ba016f04f956642e67dce5a3a9c37eb",
+  "stabilityPoolProgram": "HysTabVUfmQBFcmzu1ctRd1Y1fxd66RBpboy1bmtDSQQ",
+  "stabilityPoolLastDeployedSlot": 484011636,
+  "stabilityPoolSha256": "4d03ae267ea4c55809b07eb85564fe2c27e6766abe042fdc5a743e58d500142a",
+  "fixtureSha256": {
+    "test/svm/fixtures/hylo/clock.json": "9da59f034142ca792f68a52857215f94ad96147032b20e8b9a71473bbdca8123",
+    "test/svm/fixtures/hylo/hylo.json": "a95f7d65ba3c67b9eeb36569b9aac6151157ac691685c6a197291319054efbd0",
+    "test/svm/fixtures/hylo/usdc-pair.json": "b4d4688e3e2fe4f8140acc4acc7781fa796736c72424d3396f37bea29dd3fb60",
+    "test/svm/fixtures/hylo/usdc-usd-feed.json": "7ca607ce8a54d10cfa7ea1f1fbdb1279f45a5d9415a830a6c01fdfe944c7bc15",
+    "test/svm/fixtures/hylo/usdc-vault.json": "ea91a36201fde53488fbbee7c7527d10eba192f9440c3ecba367faa2c128dc8b",
+    "test/svm/fixtures/hylo/usdc-mint.json": "11c9b011ef514ddc7b13e6c0eeb242bbdd1fe4ae4e897164c6a66abf2b913146",
+    "test/svm/fixtures/hylo/stablecoin-mint.json": "8aa1b5205f68a776259e00321b242919b87affe475651c7e706eb8356cb5c893",
+    "test/svm/fixtures/hylo/stablecoin-fee-vault.json": "92b6d1eca1e744ef62758376f1259faa09bb69f153c8128779443f454771cc00",
+    "test/svm/fixtures/hylo/usdc-fee-vault.json": "e0e5988f5d28393c858d98b522b0cb95adddf343896929b5576ae4867dec19b0",
+    "test/svm/fixtures/hylo/pool-config.json": "bba5a23e1b4ff04d4ac31c73fd6f405583c7535ef446908e68780a92ff02bc67",
+    "test/svm/fixtures/hylo/stablecoin-pool.json": "841c354239bf93157ca4895c7c9ffb703412e1022f03495450679568cc895312",
+    "test/svm/fixtures/hylo/lp-token-mint.json": "f09c654600c521cef7a30a16271f970abc07060ab205c9d443f99fe8b8905fba"
+  }
+}

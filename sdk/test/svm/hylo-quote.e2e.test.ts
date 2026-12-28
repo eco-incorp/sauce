@@ -1,12 +1,13 @@
 /**
  * Hylo's emitted quote, EXECUTED on the released engine against the live USDC pair, collateral vault
- * and USDC/USD feed (test/svm/fixtures/hylo-upgraded, slot 484279770), and held to `referenceQuote`,
+ * and USDC/USD feed (test/svm/fixtures/hylo, slot 486821645), and held to `referenceQuote`,
  * its TypeScript mirror. `venues/hylo.test.ts` only compiles the fragment; compiling proves nothing
  * about the redeem's clamp at the vault's reserve floor, which the program refuses above.
  *
  * GATED on the engine artifacts like every engine-executing suite, and a hard failure without them
  * in CI (`engine-harness.ts`).
  */
+import { readFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import type { Address } from "@solana/kit";
@@ -34,15 +35,15 @@ import {
 } from "./engine-harness.js";
 import type { EngineHarness, ExecutableOutput } from "./engine-harness.js";
 
-const FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "hylo-upgraded");
-const LIVE_DIR = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "hylo-live");
+const FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
+const PROVENANCE = JSON.parse(readFileSync(join(FIXTURE_DIR, "hylo-provenance.json"), "utf8")) as {
+  unixTimestamp: string;
+};
+const FIXTURE_UNIX = BigInt(PROVENANCE.unixTimestamp);
 const STABLECOIN_FEE_VAULT = "Hh8N3Fdauxgq1jjcKdzGBR3D8cdkpLZrFEVumL1tYQLp";
-// The hyUSD fee vault is not in the upgraded capture; it comes from the earlier hylo-live read, as
-// hylo-redeem-elf's does. The cases that bind on it set its amount.
-const fixtures = [
-  ...loadFixtures(FIXTURE_DIR),
-  ...loadFixtures(LIVE_DIR).filter((fixture) => fixture.address === STABLECOIN_FEE_VAULT),
-];
+const fixtures = loadFixtures(join(FIXTURE_DIR, "hylo")).filter(
+  (fixture) => fixture.address !== "SysvarC1ock11111111111111111111111111111111",
+);
 const HUGE = 1_000_000_000_000_000n;
 const FLOOR = 300_000_000_000n;
 const U64_MAX = (1n << 64n) - 1n;
@@ -65,7 +66,7 @@ describeSvm("hylo emitQuote, executed on the engine", () => {
   let harness: EngineHarness;
 
   beforeAll(async () => {
-    harness = await startEngine(1_797_873_187n);
+    harness = await startEngine(FIXTURE_UNIX);
     // Every account the quote reads (the pair, the oracle and the vault) must exist in the bank.
     loadFixtureAccounts(harness, fixtures);
   });
@@ -215,10 +216,10 @@ describeSvm("hylo emitQuote, executed on the engine", () => {
 
   it("refuses the redeem on the engine when the oracle's confidence exceeds its tolerance", async () => {
     const cfg = await configOf("bToA");
-    const at = scenario(400_000_000_000n, { virtualSupply: HUGE, conf: 149_966n });
+    const at = scenario(400_000_000_000n, { virtualSupply: HUGE, conf: 149_968n });
     expect(await executed(cfg, 1_000_000n)).toBe(998_000n);
     expect(mirror(cfg, at, 1_000_000n)).toBe(998_000n);
-    const over = scenario(400_000_000_000n, { virtualSupply: HUGE, conf: 149_967n });
+    const over = scenario(400_000_000_000n, { virtualSupply: HUGE, conf: 149_969n });
     expect(await executed(cfg, 1_000_000n)).toBe(0n);
     expect(mirror(cfg, over, 1_000_000n)).toBe(0n);
   });
