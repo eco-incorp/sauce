@@ -69,6 +69,7 @@ Each SDK release and the five releases it pins:
 
 | SDK     | Compiler | v12-evm | kitchen-evm | v12-svm | kitchen-svm |
 | ------- | -------- | ------- | ----------- | ------- | ----------- |
+| 1.3.1   | 2.6.5    | 1.5.2   | 1.5.2       | 1.4.1   | 1.1.0       |
 | 1.3.0   | 2.6.5    | 1.5.2   | 1.5.2       | 1.4.1   | 1.1.0       |
 | 1.2.1   | 2.6.4    | 1.5.0   | 1.5.0       | 1.4.1   | 1.1.0       |
 | 1.2.0   | 2.6.4    | 1.5.0   | 1.5.0       | 1.4.1   | 1.1.0       |
@@ -117,13 +118,23 @@ Up to 0.99.6, a program compiled through the SDK could not carry type annotation
 The examples for those releases that use annotations compile with the compiler the release ships,
 which the SDK exports as `@eco-incorp/sauce/compiler`.
 
-## Unreleased
+## SDK 1.3.1 — 2026-12-28
 
-Same compiler and engines as 1.3.0.
+Compiler 2.6.5, v12-evm 1.5.2, kitchen-evm 1.5.2, v12-svm 1.4.1 and kitchen-svm 1.1.0. Same compiler
+and engines as 1.3.0.
 
 ### SauceScript
 
-No language change.
+- **Changed (Solana): a Crema swap returns `0` having moved nothing, because Crema's program has
+  switched off swaps.** Since its upgrade on 2026-12-28 Crema takes withdrawals only and refuses
+  every swap, and with SDK 1.3.0 and earlier that failure takes the whole cook with it.
+  `Crema.CLMM.swap` and `@sauce/router`'s `crema`, `cremaStopped` and `cremaAtLimit` now skip the
+  pool without calling Crema, so a cook that names other pools too trades at those. A program that
+  names Crema compiles as before, and a pool's key still finds its pool. `cremaAtLimit` no longer
+  reverts for a wrong pair, a limit of `0` or a floor past 64 bits: it returns `0` there too.
+  `cremaCpi` and `cremaData` write Crema's own instruction as before, and Crema refuses it. A program
+  compiled before this release still sends its Crema swaps, and one that reaches Crema reverts the
+  whole cook; compile it again with this release to get the skip.
 
 ### The `sauce` command and the MCP server
 
@@ -159,6 +170,13 @@ No language change.
   `sauce sign --signature` refuses it, and where the owner is known (an endpoint, or `--owner`) it
   names the engine this cook uses.
 
+- **Changed (Solana): `sauce pools` and `sauce_pools` list every Crema pool among the skipped
+  ones, with the reason, `Crema has switched off swaps`.** `sauce simulate` and `sauce run` say the
+  same of a Crema pool a program names, and leave its share of the compute units to the cook's
+  other swaps, as `sauce tx` does. In JSON, and from the MCP tools, that pool's entry in
+  `computeStops` has the reason as `why`. A loop over a Crema pool whose count is not written out
+  leaves the other pools' stops as they are.
+
 ### The testing kit
 
 - **Changed (Solana): in the testing kit, a cook with a Meteora DLMM swap budgets its other swaps
@@ -184,6 +202,21 @@ No language change.
   ceiling out of that first plan, so a concentrated-liquidity swap beside a DLMM swap is budgeted
   rather than skipped; the reserved plan still reserves it. It also gains `floor`, the units the cook
   costs with every swap skipped.
+- **Now refused (`@eco-incorp/sauce/svm`): an account that is not the venue's pool.** A
+  `fetchPoolConfig` or exported pool reader that reads the account at the pool address you name
+  refuses it when the venue's program does not own it, before decoding its data. The error names
+  the pool, its owner and the program expected. Before, an account anyone had created with a pool's
+  layout was quoted as that venue's pool. The owner is the one your account loader reports, so it
+  has to report the real one: a placeholder owner, in a test for example, is refused.
+- **Fixed (`@eco-incorp/sauce/svm`): the Hylo mint quote follows what Hylo pays.** Hylo mints hyUSD
+  at par, one for one less its mint fee, while USDC is inside its price band. `hylo.referenceQuote`
+  and the quote a program computes multiplied by the lower end of the oracle's price instead: 0.03%
+  too low at the price measured on mainnet, and it could be too high with USDC above par. They give par less the
+  fee now, and `0` outside the price band, past the oracle's confidence tolerance, for a fee whose
+  unit is not the one Hylo uses, and where hyUSD's supply, or the virtual supply Hylo keeps beside
+  it, would pass 64 bits. A paused pair and a stale oracle are still for `hyloGate` to refuse, not
+  the quote. `hyloMintOut` is the payout alone, with none of those checks. In both directions the
+  oracle's confidence is compared as Hylo compares it, rounded down.
 
 ## SDK 1.3.0 — 2026-12-22
 
