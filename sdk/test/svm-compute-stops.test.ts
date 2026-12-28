@@ -544,6 +544,23 @@ describe("compute allocation", () => {
     ]);
   });
 
+  // A loop whose count is a value leaves no stop worked out where each run costs units. A Crema
+  // swap costs only the router's skip, so its loop takes nothing from the pools beside it.
+  it("budgets the pools beside a Crema loop whose count is a value as beside one Crema swap", async () => {
+    const one = (await programStops(repeats(cremaSwap, 1) + repeats(orcaSwap, 1)))!;
+    const looped = (await programStops(loop(cremaSwap, "count") + repeats(orcaSwap, 1)))!;
+    expect(looped.unbounded).toBeUndefined();
+    expect([looped.fixed.units, looped.budget]).toEqual([one.fixed.units, one.budget]);
+    expect(looped.stops.map((stop) => [stop.venue, stop.stop, stop.share])).toEqual(
+      one.stops.map((stop) => [stop.venue, stop.stop, stop.share]),
+    );
+    expect(looped.stops[1]!.share).toBeGreaterThan(0);
+    // The same loop over a venue whose swap runs still leaves no stop worked out.
+    const orcaLoop = (await programStops(loop(orcaSwap, "count") + repeats(cremaSwap, 1)))!;
+    expect(orcaLoop.unbounded).toMatchObject({ runs: null });
+    expect(orcaLoop.stops).toEqual([]);
+  });
+
   it("admits the affordable subset of two Raydium and two Orca swaps", () => {
     const narrow = { ...orcaPool, priceLimit: (allIn(orca, false) * 10005n) / 10000n };
     const all = sites([raydiumPool, raydiumPool, narrow, narrow]);

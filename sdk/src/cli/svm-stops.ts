@@ -58,11 +58,14 @@ const unboundedLine = ({ label, runs, least }: NonNullable<SvmStops["unbounded"]
         "known only as the cook runs. Every swap is the plain one";
 };
 
+/** Why every Crema pool is skipped: its program takes withdrawals only. */
+export const CREMA_SKIPPED = "Crema has switched off swaps";
+
 /** A line for each pool a stop holds or skips: what a person reads. */
 export function svmStopLines(stops: SvmStops): string[] {
   if (stops.unbounded !== undefined) return [unboundedLine(stops.unbounded)];
   return stops.stops.flatMap((stop) => {
-    if (stop.venue === "Crema") return [`${stop.label} is skipped: Crema has switched off swaps`];
+    if (stop.venue === "Crema") return [`${stop.label} is skipped: ${CREMA_SKIPPED}`];
     if (stop.idle === true) {
       return [
         `${stop.label} is held to a skip: its price is past its limit, or it has nothing to trade ` +
@@ -136,6 +139,7 @@ export function svmStopsJson(
       held: stop.stopTick !== undefined,
       skipped: stop.skipped === true,
       ...(stop.idle === true ? { idle: true } : {}),
+      ...(stop.venue === "Crema" ? { why: CREMA_SKIPPED } : {}),
       ...(stop.stopTick === undefined ? {} : { stopTick: stop.stopTick }),
       ...(stop.stopPrice === undefined ? {} : { stopPrice: stop.stopPrice }),
       ...(stop.deepTick === undefined ? {} : { deepTick: stop.deepTick }),

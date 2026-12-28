@@ -275,12 +275,13 @@ it trade. Other price changes can still increase the cost of a cook.
 
 Each command reports pools it held or skipped. JSON (`sauce tx` by default, `--json` for `simulate`
 or `run`) gives every pool's estimate in `computeStops`, with `deepTick` for a walk into the furthest
-tick array. `computeAllocation` is `ranked`, or `reserved` when the ranked plan reverts for a reason
-other than compute and the per-swap reservation passes simulation. With a Meteora DLMM swap in the
-cook (whose units the ranked plan leaves unreserved), `reserved` also covers a ranked plan that still
-runs out of compute units after tightening, or a tightened plan that reverts for another reason, once
-the per-swap reservation passes simulation. Otherwise it is `unchecked`, with
-`computeAllocationReason` explaining why the check did not run or that no plan passed. The plans
+tick array and `why` on a Crema pool's, which is always skipped. `computeAllocation` is `ranked`, or
+`reserved` when the ranked plan reverts for a reason other than compute and the per-swap reservation
+passes simulation. With a Meteora DLMM swap in the cook (whose units the ranked plan leaves
+unreserved), `reserved` also covers a ranked plan that still runs out of compute units after
+tightening, or a tightened plan that reverts for another reason, once the per-swap reservation passes
+simulation. Otherwise it is `unchecked`, with `computeAllocationReason` explaining why the check did
+not run or that no plan passed. The plans
 after the first are simulated on one snapshot of the cook's accounts with the same setup facts, read
 once, in a local copy. Where the local simulator is missing, the repair's plans are simulated on the
 cluster instead, as the first plan was. Neither the comparison nor the repair installs the local

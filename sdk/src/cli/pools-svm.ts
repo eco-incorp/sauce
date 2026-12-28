@@ -51,6 +51,7 @@ import { fetchPhoenixConfig } from "../svm/venues/index.js";
 import { CliError, UsageError } from "./args.js";
 import type { CommandOutput } from "./commands.js";
 import { requireCluster, svmReader } from "./solana.js";
+import { CREMA_SKIPPED } from "./svm-stops.js";
 
 type Rpc = ReturnType<typeof createSolanaRpc>;
 
@@ -530,7 +531,7 @@ async function clmmPool(
   load: OwnedAccountLoader,
 ): Promise<Listed | { why: string }> {
   // Crema's program takes withdrawals only, and no account says so: every pool of it is skipped.
-  if (venue.layout === "crema") return { why: "Crema has switched off swaps" };
+  if (venue.layout === "crema") return { why: CREMA_SKIPPED };
   const layout = CLMM[venue.layout as Exclude<Layout, "phoenix" | "dlmm">];
   const liquidity = le(data, layout.liquidity, 16);
   const sqrt = le(data, layout.price, 16);

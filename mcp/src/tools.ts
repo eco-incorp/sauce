@@ -1080,7 +1080,8 @@ const notesSchema = z.array(z.string()).optional();
  * share of the cook's compute units (`computeStops`), the units the venues were given between them
  * (`computeBudget`), and, where the cook ran out with the stops worked out three times, why
  * (`computeRefused`). A swap in a loop whose count is not written out, or is more runs than the cook
- * pays for, leaves no stop worked out, and `noComputeStops` says why.
+ * pays for, leaves no stop worked out, and `noComputeStops` says why (a Crema swap's uncounted loop
+ * only skips, and leaves the others worked out). A Crema pool's stop says `why` it is skipped.
  */
 const COMPUTE_STOPS = {
   computeStops: z
@@ -1092,6 +1093,7 @@ const COMPUTE_STOPS = {
         stop: z.string(),
         held: z.boolean(),
         skipped: z.boolean(),
+        why: z.string().optional(),
         stopTick: z.number().optional(),
         stopPrice: z.string().optional(),
         deepTick: z.number().optional(),
@@ -2115,9 +2117,10 @@ export function registerTools(server: McpServer, context: ToolContext): void {
         "risk that a pool runs the cook out of compute units: worked out here from its pool's " +
         "tick arrays and the cost table alone, with no simulation, the pool buying the most " +
         "per unit first. `computeStops` names each pool held short of its limit (`held`, its " +
-        "`stopPrice`) or skipped, and `deepTick` where its walk goes on into the furthest tick " +
-        "array its slot gives. sauce_simulate works the stops out again against the units " +
-        "it measures, so the cook it reports can differ from this one, and the cursor " +
+        "`stopPrice`) or skipped (with `why` for a Crema pool), and `deepTick` where its walk " +
+        "goes on into the furthest tick array its slot gives. sauce_simulate works the stops out " +
+        "again against the units it measures, so the cook it reports can differ from this one, " +
+        "and the cursor " +
         "sauce_send resumes sends this cook as built, its stops from the pools now. " +
         "Nothing needs a fresh keypair: the owner signs and pays every " +
         "transaction. `notes` say what must be " +
@@ -2509,8 +2512,9 @@ export function registerTools(server: McpServer, context: ToolContext): void {
         "its program staged as sauce run stages it. A Solana swap at a price may be held to a " +
         "stop that keeps its pool within its share of the cook's compute units, the pool " +
         "buying the most per unit first (`computeStops`: each pool held short of its limit, " +
-        "`held` with its `stopPrice`, or `skipped`, and `deepTick` where its walk goes on into " +
-        "the furthest tick array its slot gives): a cook that runs out of units anyway is " +
+        "`held` with its `stopPrice`, or `skipped` (with `why` for a Crema pool), and `deepTick` " +
+        "where its walk goes on into the furthest tick array its slot gives): a cook that runs " +
+        "out of units anyway is " +
         "simulated again with the stops tightened, twice, then refused (`computeRefused`). " +
         "The cook simulated can differ from the one sauce_tx builds, which takes the stops " +
         "from the cost table alone. `sourceSha256` is the " +

@@ -937,22 +937,28 @@ export async function svmProgramStops(
   pinned?: FrozenPins,
   ranked = true,
 ): Promise<SvmProgramStops | undefined> {
-  // Each swap that runs, with how many times: once outside a loop, never in a loop that never does.
-  const runsOf = (derive: string): number | null =>
-    program.stoppableRuns !== undefined && Object.hasOwn(program.stoppableRuns, derive)
-      ? program.stoppableRuns[derive]!
-      : 1;
-  const values = (program.stoppable ?? [])
-    .map((derive) => ({ name: derive, derive, runs: runsOf(derive) }))
-    .filter((value) => value.runs !== 0);
-  if (values.length === 0) return undefined;
-  const unheldRuns = program.unheldRuns ?? [];
   const derived = Object.entries(program.derivedAccounts ?? {});
   /** The account the cook gives the part `name` of the slot of `pool` paying `token`. */
   const part = (pool: string, token: string, name: string): string | undefined => {
     const at = derived.find(([, derive]) => derive === `slot:${pool}:${token}.${name}`)?.[0];
     return at === undefined ? undefined : accounts[at];
   };
+  // Each swap that runs, with how many times: once outside a loop, never in a loop that never does.
+  // A Crema swap in a loop whose count is not written out counts as one skip: the router only ever
+  // skips it, so it takes no units from the venues' swaps beyond that skip each run, and a cook that
+  // runs out of units all the same is measured and tightened as any other.
+  const runsOf = (derive: string): number | null => {
+    if (program.stoppableRuns === undefined || !Object.hasOwn(program.stoppableRuns, derive))
+      return 1;
+    const runs = program.stoppableRuns[derive]!;
+    const [, pool, token] = derive.split(":") as [string, string, string];
+    return runs === null && part(pool, token, "program") === CREMA_PROGRAM_ID ? 1 : runs;
+  };
+  const values = (program.stoppable ?? [])
+    .map((derive) => ({ name: derive, derive, runs: runsOf(derive) }))
+    .filter((value) => value.runs !== 0);
+  if (values.length === 0) return undefined;
+  const unheldRuns = program.unheldRuns ?? [];
   /** No stop for any swap, for `value`'s runs. */
   const unbounded = (
     value: { readonly derive: string; readonly runs: number | null },

@@ -602,10 +602,18 @@ describeSvm("Solana's venue namespaces through the sauce command, every account 
     expect(simulated).toMatchObject({
       ok: true,
       computeStops: [
-        { venue: "Crema", pool: crema.pool, skipped: true, idle: true, share: 0 },
+        {
+          venue: "Crema",
+          pool: crema.pool,
+          skipped: true,
+          idle: true,
+          share: 0,
+          why: "Crema has switched off swaps",
+        },
         { venue: "Orca Whirlpools", pool: orca.pool, skipped: false, held: false },
       ],
     });
+    expect((simulated.computeStops as object[])[1]).not.toHaveProperty("why");
     const returned = simulated.returned as { first: string; second: string; spent: string };
     expect([returned.first, returned.spent]).toEqual(["0", String(budget)]);
     // The text names why.
