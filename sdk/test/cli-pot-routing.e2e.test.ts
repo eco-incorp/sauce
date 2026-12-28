@@ -9,10 +9,11 @@
  *   - `sauce tx`, `simulate` and `run` on a 1.3.0 Pot named by address name its own engine;
  *   - `--owner` means the owner's deployed 1.3.0 Pot at that salt, the oldest release's, even once
  *     a 1.4.0 Pot is deployed there too, and the 1.4.0 Pot for an owner with none (D1);
- *   - offline, a Pot named by address takes its engine from the Pot store's record of that Pot, else
- *     engine 1.4.0 with a note (D2); an owner's Pot is the 1.4.0 one, and a record of an earlier
- *     Pot for the owner is refused until the user names a Pot (`cli-pot-offline.test.ts` holds
- *     the rule on its own, with no chain); online the chain decides whatever the store holds;
+ *   - offline, a Pot named by address takes its release from the Pot store's record of that Pot, and
+ *     its engine follows, else the installed engine with a note (D2); an owner's Pot is the installed
+ *     one, and a record of an earlier Pot for the owner is refused until the user names a Pot
+ *     (`cli-pot-offline.test.ts` holds the rule on its own, with no chain); online the chain decides
+ *     whatever the store holds;
  *   - a wallet whose policy names only its 1.3.0 Pot signs for it, before and without anything being
  *     read that could refuse it for the Pot an offline guess would have named first.
  *
@@ -254,7 +255,7 @@ describeUpgraded("each Pot cooks on its own engine", () => {
         ...argv,
       );
 
-    it("a record names the engine of the Pot it is of, and an owner's Pot only with a chain to say; else the 1.4.0 engine", async () => {
+    it("a record names the engine of the Pot it is of, and an owner's Pot only with a chain to say; else the installed engine", async () => {
       const recorded = join(work, "recorded");
       const empty = join(work, "empty");
       const { pot, engine: legacyEngine } = local.legacy!;
@@ -298,7 +299,7 @@ describeUpgraded("each Pot cooks on its own engine", () => {
       expect(engineOf(chosen.data)).toBe(getAddress(legacyEngine));
       expect(onChain.stderr).toContain("needs another salt");
 
-      // Not recorded: the 1.4.0 engine, and the note says what an offline cook cannot know.
+      // Not recorded: the installed engine, and the note says what an offline cook cannot know.
       const unknown = await offline(empty, "--pot", pot);
       expect(unknown.code).toBe(0);
       expect(engineOf((JSON.parse(unknown.stdout) as Tx).data)).toBe(engine);
@@ -486,14 +487,13 @@ if (!hasLegacyArtifacts("evm", "1.4.0") && process.env.CI) {
 const describeSwitched = hasLegacyArtifacts("evm", "1.4.0") ? describeEvm : describe.skip;
 
 describeSwitched(
-  "a fixed-Router or Shared Pot minted before the Router switch cooks on engine 1.4.0",
+  "a fixed-Router or Shared Pot minted before the Router switch cooks on the installed engine",
   () => {
-    // The release the chain ran before its switch, and the one it runs now: each Router has the engine
-    // built for it, and a fixed-Router or Shared Pot cooks only on the engine of the Router it has.
+    // The release the chain ran before its switch, and the one it runs now: a Pot minted on either
+    // Router cooks on the installed engine, whichever Router it has.
     const earlier = v12ReleaseSet("2.6.3");
     const R1 = getAddress(earlier["kitchen-evm"].fixedRouter!);
     const R2 = getAddress(v12ReleaseSet()["kitchen-evm"].fixedRouter!);
-    const E1 = getAddress(earlier["v12-evm"].engine!);
     const E2 = getAddress(v12EngineAddress());
     let local: LocalChain;
     let work: string;
@@ -541,7 +541,7 @@ describeSwitched(
       ).toBe(R2);
     });
 
-    it("simulates and plans a cook on a Pot of the old Router on engine 1.4.0, and says why", async () => {
+    it("simulates and plans a cook on a Pot of the old Router on the installed engine, saying nothing of its Router", async () => {
       const pot = local.legacy!.fixedPot!;
       const simulated = await sauce(
         "simulate",
@@ -555,16 +555,14 @@ describeSwitched(
       );
       expect(jsonOf(simulated)).toMatchObject({ ok: true, returned: "7" });
       for (const run of [simulated, (await txOn(pot)).run]) {
-        expect(run.stderr).toContain(
-          `Pot ${pot} is a fixed-Router Pot whose Router, ${R1}, was fixed when it was minted`,
-        );
-        expect(run.stderr).toContain(`runs only on the engine built for that Router, ${E1}`);
+        expect(run.stderr).not.toContain("was fixed when it was minted");
+        expect(run.stderr).not.toContain("runs only on the engine built");
       }
-      expect((await txOn(pot)).engine).toBe(E1);
+      expect((await txOn(pot)).engine).toBe(E2);
       // A Shared Pot minted before the switch is the same.
       const shared = await txOn(local.legacy!.sharedPot!);
-      expect(shared.engine).toBe(E1);
-      expect(shared.run.stderr).toContain("is a Shared Pot whose Router");
+      expect(shared.engine).toBe(E2);
+      expect(shared.run.stderr).not.toContain("is a Shared Pot whose Router");
     }, 180_000);
 
     it("a Pot minted after the switch names the installed engine, with no such note", async () => {
@@ -591,7 +589,7 @@ describeSwitched(
       expect((await txOn(local.legacy!.pot)).engine).toBe(E2);
     }, 180_000);
 
-    it("imports a Pot with the engine its Router needs, and offline the record decides only for it", async () => {
+    it("imports a Pot with the installed engine, and offline it names that engine with or without its record", async () => {
       const pot = local.legacy!.fixedPot!;
       const recorded = join(work, "recorded");
       const imported = await sauceWith(
@@ -604,7 +602,7 @@ describeSwitched(
         expect.objectContaining({
           pot,
           kind: "private-fixed-router",
-          engine: E1,
+          engine: E2,
           release: {
             compiler: sdkCompilerVersion(),
             "v12-evm": "1.4.0",
@@ -619,15 +617,14 @@ describeSwitched(
         );
       const known = await offline(recorded);
       expect(known.code).toBe(0);
-      expect(engineOf((JSON.parse(known.stdout) as Tx).data)).toBe(E1);
-      // No record: the installed engine, which a Pot of the old Router would refuse, and the note
-      // says so.
+      expect(engineOf((JSON.parse(known.stdout) as Tx).data)).toBe(E2);
+      // The record the import wrote names the installed engine too, so it agrees with the cook.
+      expect(known.stderr).toContain("The engine is the one the Pot store records");
+      // No record: the installed engine too, with no note of a Router.
       const unknown = await offline(join(work, "empty"));
       expect(unknown.code).toBe(0);
       expect(engineOf((JSON.parse(unknown.stdout) as Tx).data)).toBe(E2);
-      expect(unknown.stderr).toContain(
-        "A fixed-Router or Shared Pot runs only on the engine built for its Router.",
-      );
+      expect(unknown.stderr).not.toContain("runs only on the engine built");
     }, 180_000);
 
     it("sauce pot tells a dynamic Pot its Router, and why a pool calling a newer name cannot pay it", async () => {
@@ -697,7 +694,7 @@ for (const from of ["1.4.0", "1.5.0"]) {
             expect.objectContaining({
               pot,
               kind,
-              engine: getAddress(row["v12-evm"].engine!),
+              engine: getAddress(v12ReleaseSet()["v12-evm"].engine!),
               potProfileHash: row["kitchen-evm"].potProfileHash!,
               release: expect.objectContaining({ "v12-evm": from, "kitchen-evm": from }),
             }),
@@ -708,6 +705,15 @@ for (const from of ["1.4.0", "1.5.0"]) {
           v12ReleaseSet()["kitchen-evm"].potProfileHash,
         );
       }, 180_000);
+
+      it("names the installed engine for each Pot it minted, fixed-Router and Shared ones too", () => {
+        // A CREATE3 release's Pots cook on the installed engine whichever Router they have; only a
+        // CREATE2 release (kitchen-evm 1.3.0) keeps its own engine for its Pots.
+        const installed = getAddress(v12EngineAddress());
+        for (const pot of [local.legacy!.pot, local.legacy!.fixedPot!, local.legacy!.sharedPot!]) {
+          expect(local.engineOf(pot)).toBe(installed);
+        }
+      });
     },
   );
 }

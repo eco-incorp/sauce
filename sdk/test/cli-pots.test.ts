@@ -556,7 +556,7 @@ describe("a record written before its release was known", () => {
 
     const listing = potListCommand(store, { chain: BASE });
     expect(listing.json.pots).toEqual([listed]);
-    expect(listing.text).toContain(`, engine ${JSON.stringify('{"toString":null}')}`);
+    expect(listing.text).toContain(", engine 0x5385bC9c683bF4773a3353F099Cf9c6fa30067a6");
     expect(listing.notes).toEqual([
       expect.stringContaining(`${fileOf(FIXED)} is not a Pot record: its cluster is not a string`),
     ]);
@@ -580,7 +580,7 @@ describe("a record written before its release was known", () => {
     expect(listing.notes).toEqual([
       `${OWN_POT}: the record says "../../etc/passwd"; its address makes it a private Pot`,
     ]);
-    expect(listing.text).toContain(', engine "https://evil.example/x"');
+    expect(listing.text).toContain(", engine 0x5385bC9c683bF4773a3353F099Cf9c6fa30067a6");
   });
 
   it("says an error from reading the store on one line, quoted: a parser quotes the file it read", () => {

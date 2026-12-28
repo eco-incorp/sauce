@@ -29,11 +29,11 @@ const onChain = (record: PotRecord): string =>
     ? recordText(record.chain)
     : `${recordText(record.chain)} (${recordText(record.cluster)})`;
 
-/** One Pot, as `sauce pot list` prints it: its kind and release as `facts` tell them. */
+/** One Pot, as `sauce pot list` prints it: its kind, release and engine as `facts` tell them. */
 const potLines = (record: PotRecord, facts: RecordFacts): string[] => [
   `${onChain(record)}  ${recordText(record.pot)}  ${recordText(facts.kind)}`,
   `  owner ${recordText(record.owner)}, salt ${recordText(record.salt)}`,
-  `  ${releaseText(facts.release)}${record.engine === undefined ? "" : `, engine ${recordText(record.engine)}`}`,
+  `  ${releaseText(facts.release)}${facts.engine === undefined ? "" : `, engine ${recordText(facts.engine)}`}`,
   record.deployment === undefined
     ? `  ${recordText(record.origin)} ${recordText(record.recordedAt)}`
     : `  ${recordText(record.origin)} in ${recordText(record.deployment.tx)} ` +

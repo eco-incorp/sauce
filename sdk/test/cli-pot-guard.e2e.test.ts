@@ -52,8 +52,18 @@ import { fundingFor } from "../src/cli/inputs.js";
 import { keeping } from "../src/cli/keep.js";
 import { PotStore, type PotRecord } from "../src/cli/pot-store.js";
 import { nodeIo, type CliIo } from "../src/cli/run.js";
-import { v12EngineAddress, v12KitchenAddress, v12ReleaseSet } from "../src/deployments/index.js";
-import { potSalt, v12PredictPot, type PotKind } from "../src/deployments/pot.js";
+import {
+  v12EngineAddress,
+  v12KitchenAddress,
+  v12ReleaseSet,
+  v12RouterAddress,
+} from "../src/deployments/index.js";
+import {
+  potSalt,
+  v12DefaultPotFamily,
+  v12PredictPot,
+  type PotKind,
+} from "../src/deployments/pot.js";
 import { v12KitchenAbi, v12PotAbi } from "../src/evm/engine.js";
 import {
   describeEvm,
@@ -105,6 +115,8 @@ describeEvm("the Pot is checked against the chain", () => {
   /** Kitchen implementations that put every Pot elsewhere: one newer than this SDK, one older. */
   let newer: Address;
   let older: Address;
+  /** A Kitchen implementation that reports this release's own Pot hash and puts every Pot elsewhere. */
+  let sameRelease: Address;
   /** USDC at its registry address, which `--fund` moves. */
   let usdc: Address;
   const kitchen = getAddress(v12KitchenAddress());
@@ -119,6 +131,7 @@ describeEvm("the Pot is checked against the chain", () => {
       local,
       OLD_RELEASE["kitchen-evm"].potInitCodeHash as Hex,
     );
+    sameRelease = await plantMispredictingKitchen(local, v12DefaultPotFamily().reportedHash as Hex);
     usdc = await local.plant(fixture("MockERC20"), registered(local.chain, "USDC"));
   }, 120_000);
   afterAll(async () => {
@@ -216,6 +229,14 @@ describeEvm("the Pot is checked against the chain", () => {
       }),
     );
 
+  /** Points the Kitchen at `router` as its owner does, through its released implementation. */
+  const setKitchenRouter = (router: Address) =>
+    local.send(
+      local.deployer,
+      kitchen,
+      encodeFunctionData({ abi: v12KitchenAbi, functionName: "setRouter", args: [router] }),
+    );
+
   it("leaves the normal path as it was", async () => {
     const fresh = await owner("normal");
     for (const each of ["pot", "tx", "simulate", "sign"]) {
@@ -311,6 +332,34 @@ describeEvm("the Pot is checked against the chain", () => {
       }
       await nothingSent(fresh, balance, undefined);
     });
+  }, 120_000);
+
+  it("names the Router a Kitchen hands new Pots that no release this SDK knows, and the engine it runs", async () => {
+    const fresh = await owner("unknown-router");
+    const balance = await local.publicClient.getBalance({ address: fresh.address });
+    const current = getAddress(v12RouterAddress());
+    // A Router no release this SDK knows: a contract, since the Kitchen refuses a Router with no code.
+    const unknown = await local.plant(fixture("MockERC20"));
+    await setKitchenRouter(unknown);
+    try {
+      await whileMispredicting(sameRelease, async () => {
+        const refused = await command("tx", fresh, {});
+        const said = refused.stdout + refused.stderr;
+        expect(refused.code).toBe(1);
+        expect(said).toMatch(MISMATCH);
+        expect(said).toContain(
+          `The Kitchen ${kitchen} on ethereum mints Pots of ${OWN}, the release this SDK pins, but ` +
+            `hands new Pots the Router ${getAddress(unknown)}, not this release's ${current}.`,
+        );
+        expect(said).toContain(
+          `this SDK names ${getAddress(v12EngineAddress())} for a fixed-Router or Shared Pot minted there`,
+        );
+        expect(said).toMatch(/upgrade @eco-incorp\/sauce \(sauce update\)/);
+      });
+      await nothingSent(fresh, balance, undefined);
+    } finally {
+      await setKitchenRouter(current);
+    }
   }, 120_000);
 
   describe("a Pot of another release", () => {

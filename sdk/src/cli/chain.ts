@@ -44,6 +44,7 @@ import {
   v12RouterAddress,
 } from "../deployments/index.js";
 import {
+  potFamilyEngine,
   potFamilyRunsCompiler,
   v12DefaultPotFamily,
   v12PotRelease,
@@ -500,21 +501,27 @@ async function kitchenRelease(client: PublicClient, chain: CanonicalChain): Prom
     if (router === undefined || router === current) {
       return `${it} mints Pots of ${releaseText(familyRelease(family))}, the release this SDK pins.`;
     }
-    // The Kitchen has not switched to this release's Router: what a new fixed-Router or Shared Pot
-    // there runs on is the engine built for the Router it hands out.
+    // The Kitchen has not switched to this release's Router. A Pot of this family cooks on its
+    // engine whichever Router it was minted with, so a fixed-Router or Shared Pot minted there runs
+    // on that engine too. The family holds every release that pins this Pot hash, so a Router of
+    // any of them is found here.
+    const engine = potFamilyEngine(family);
     const earlier = family.sets.find((set) => {
       const fixed = set["kitchen-evm"].fixedRouter;
 
       return fixed !== undefined && getAddress(fixed) === router;
     });
-
-    return (
+    const minted =
       `${it} mints Pots of ${releaseText(familyRelease(family))}, the release this SDK pins, but ` +
-      `hands new Pots the Router ${router}` +
-      `${earlier === undefined ? "" : ` (kitchen-evm ${earlier["kitchen-evm"].version})`}, not ` +
-      `this release's ${current}: a fixed-Router or Shared Pot minted there now runs on ` +
-      `${earlier === undefined ? "no engine this SDK knows" : earlier["v12-evm"].engine}.`
-    );
+      `hands new Pots the Router ${router}`;
+
+    return earlier === undefined
+      ? `${minted}, not this release's ${current}. No release this SDK knows has that Router: this ` +
+          `SDK names ${engine} for a fixed-Router or Shared Pot minted there. If that Router is ` +
+          "newer than this SDK, upgrade @eco-incorp/sauce (sauce update)."
+      : `${minted} (kitchen-evm ${earlier["kitchen-evm"].version}), not this release's ${current}: ` +
+          `a fixed-Router or Shared Pot minted there runs on ${engine}, as every Pot of this ` +
+          "release does.";
   }
   if (potFamilyRunsCompiler(family)) {
     return (
