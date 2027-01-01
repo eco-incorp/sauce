@@ -5,7 +5,7 @@
       "name": "raydium-cp-swap",
       "programId": "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C",
       "file": "raydium-cp-swap.so.gz",
-      "sha256": "b6dbea8cefc2e7d490775ce6115e34a2ba480c0853c359e0bb4043b9381ef09a"
+      "sha256": "c383e1c5b1f578f3d1bf42f12360fca67225b9adda0f3b6c293ad0d6b966818d"
     },
     {
       "name": "raydium-amm-v4",
@@ -53,7 +53,7 @@
       "name": "saros",
       "programId": "SSwapUtytfBdBn1b9NUGG6foMVPtcWgpRU32HToDUZr",
       "file": "saros.so.gz",
-      "sha256": "ab4b070bdb09c47a310f5bbbcec93444c3f3c1bb720096497dd2ff0694e641bd"
+      "sha256": "4ba34e8d6f5036c1b85b7df2338a38cb15c9315ce0a0a60e3d9b045ee7e286d5"
     },
     {
       "name": "dexlab",
@@ -442,19 +442,19 @@
       "name": "infinity-spl-pool",
       "programId": "SPoo1Ku8WFXoNDMHPsrGSTSG1Y47rzgn41SLUNakuHy",
       "file": "infinity-spl-pool.so.gz",
-      "sha256": "ec2dfefaa70d560754a0000f39bd2cabc192b895d36205b3c428f601b6e1d7e1"
+      "sha256": "71f5918f08cb9314b814ca6ffce4bf31ffbb7887bbd7e87cf0b79907ebc71ba3"
     },
     {
       "name": "infinity-sanctum-pool",
       "programId": "SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY",
       "file": "infinity-sanctum-pool.so.gz",
-      "sha256": "a8571c781982c72c2531f5957aab7d902df35cb3c1ed0d34829f03f9f0166770"
+      "sha256": "71f5918f08cb9314b814ca6ffce4bf31ffbb7887bbd7e87cf0b79907ebc71ba3"
     },
     {
       "name": "infinity-multi-pool",
       "programId": "SPMBzsVUuoHA4Jm6KunbsotaahvVikZs1JyTW6iJvbn",
       "file": "infinity-multi-pool.so.gz",
-      "sha256": "a8571c781982c72c2531f5957aab7d902df35cb3c1ed0d34829f03f9f0166770"
+      "sha256": "71f5918f08cb9314b814ca6ffce4bf31ffbb7887bbd7e87cf0b79907ebc71ba3"
     },
     {
       "name": "perps-jlp",
